@@ -1,0 +1,17 @@
+# Local source-build override:
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+services:
+  db-init:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker

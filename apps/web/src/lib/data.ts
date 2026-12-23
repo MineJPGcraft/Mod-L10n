@@ -1,0 +1,274 @@
+import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
+import { buildResourcePackZip, type LangFormat } from "@mod-l10n/core";
+import {
+  getDb,
+  mods,
+  modVersions,
+  translationArtifacts,
+  translationTasks,
+} from "@mod-l10n/db";
+import type {
+  ModLoader,
+  PlazaItem,
+  PlazaQuery,
+  QualityStatus,
+  TaskMode,
+  TaskSnapshot,
+  TaskStatus,
+} from "@mod-l10n/shared";
+import { buildArtifactPackKey, getR2Storage } from "@mod-l10n/storage";
+
+export interface StoredLangBundle {
+  version: 1;
+  modId: string;
+  modName: string;
+  modVersion: string;
+  mcVersion: string;
+  targetLang: string;
+  langFormat: LangFormat;
+  sourceNamespaces: Record<string, Record<string, string>>;
+  namespaces: Record<string, Record<string, string>>;
+}
+
+export async function queryPlazaArtifacts(query: PlazaQuery): Promise<{
+  items: PlazaItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  dbUnavailable?: boolean;
+}> {
+  try {
+    const db = getDb();
+    const conditions = [eq(translationArtifacts.isPublic, true)];
+
+    if (query.loader && query.loader !== "all") {
+      conditions.push(eq(modVersions.loader, query.loader));
+    }
+    if (query.mcVersion) {
+      conditions.push(ilike(modVersions.mcVersion, `%${query.mcVersion}%`));
+    }
+    if (query.q) {
+      const pattern = `%${query.q}%`;
+      conditions.push(
+        or(
+          ilike(modVersions.displayName, pattern),
+          ilike(modVersions.modId, pattern),
+          ilike(mods.description, pattern),
+        )!,
+      );
+    }
+
+    const whereClause = and(...conditions);
+
+    const [countRow] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(translationArtifacts)
+      .innerJoin(modVersions, eq(translationArtifacts.modVersionId, modVersions.id))
+      .innerJoin(mods, eq(modVersions.modRecordId, mods.id))
+      .where(whereClause);
+
+    const rows = await db
+      .select({
+        artifactId: translationArtifacts.id,
+        modId: modVersions.modId,
+        displayName: modVersions.displayName,
+        description: mods.description,
+        loader: modVersions.loader,
+        modVersion: modVersions.modVersion,
+        mcVersion: modVersions.mcVersion,
+        targetLang: translationArtifacts.targetLang,
+        entryCount: translationArtifacts.entryCount,
+        qualityStatus: translationArtifacts.qualityStatus,
+        downloadCount: translationArtifacts.downloadCount,
+        createdAt: translationArtifacts.createdAt,
+      })
+      .from(translationArtifacts)
+      .innerJoin(modVersions, eq(translationArtifacts.modVersionId, modVersions.id))
+      .innerJoin(mods, eq(modVersions.modRecordId, mods.id))
+      .where(whereClause)
+      .orderBy(desc(translationArtifacts.createdAt))
+      .limit(query.pageSize)
+      .offset((query.page - 1) * query.pageSize);
+
+    return {
+      items: rows.map((r) => ({
+        artifactId: r.artifactId,
+        modId: r.modId,
+        displayName: r.displayName,
+        description: r.description,
+        loader: r.loader as ModLoader,
+        modVersion: r.modVersion,
+        mcVersion: r.mcVersion,
+        targetLang: r.targetLang,
+        entryCount: r.entryCount,
+        qualityStatus: r.qualityStatus as QualityStatus,
+        downloadCount: r.downloadCount,
+        createdAt: r.createdAt.toISOString(),
+      })),
+      total: countRow?.count ?? 0,
+      page: query.page,
+      pageSize: query.pageSize,
+    };
+  } catch {
+    return {
+      items: [],
+      total: 0,
+      page: query.page,
+      pageSize: query.pageSize,
+      dbUnavailable: true,
+    };
+  }
+}
+
+export async function getPlazaStats(): Promise<{
+  totalArtifacts: number;
+  totalEntries: number;
+  totalDownloads: number;
+}> {
+  try {
+    const db = getDb();
+    const [row] = await db
+      .select({
+        totalArtifacts: sql<number>`count(*)::int`,
+        totalEntries: sql<number>`coalesce(sum(${translationArtifacts.entryCount}), 0)::int`,
+        totalDownloads: sql<number>`coalesce(sum(${translationArtifacts.downloadCount}), 0)::int`,
+      })
+      .from(translationArtifacts)
+      .where(eq(translationArtifacts.isPublic, true));
+    return {
+      totalArtifacts: row?.totalArtifacts ?? 0,
+      totalEntries: row?.totalEntries ?? 0,
+      totalDownloads: row?.totalDownloads ?? 0,
+    };
+  } catch {
+    return { totalArtifacts: 0, totalEntries: 0, totalDownloads: 0 };
+  }
+}
+
+export async function getTaskSnapshot(taskId: string): Promise<TaskSnapshot | null> {
+  const db = getDb();
+  const [row] = await db
+    .select({
+      task: translationTasks,
+      version: modVersions,
+    })
+    .from(translationTasks)
+    .leftJoin(modVersions, eq(translationTasks.modVersionId, modVersions.id))
+    .where(eq(translationTasks.id, taskId))
+    .limit(1);
+
+  if (!row) return null;
+
+  return {
+    id: row.task.id,
+    status: row.task.status as TaskStatus,
+    mode: row.task.mode as TaskMode,
+    fileName: row.task.fileName,
+    uploadSha256: row.task.uploadSha256,
+    progressDone: row.task.progressDone,
+    progressTotal: row.task.progressTotal,
+    tokenUsed: row.task.tokenUsed,
+    promptTokens: row.task.promptTokens,
+    completionTokens: row.task.completionTokens,
+    modelName: row.task.modelName,
+    errorCode: row.task.errorCode,
+    errorDetail: row.task.errorDetail,
+    attempt: row.task.attempt,
+    artifactId: row.task.artifactId,
+    modInfo: row.version
+      ? {
+          modId: row.version.modId,
+          displayName: row.version.displayName,
+          loader: row.version.loader as ModLoader,
+          modVersion: row.version.modVersion,
+          mcVersion: row.version.mcVersion,
+        }
+      : null,
+    createdAt: row.task.createdAt.toISOString(),
+    updatedAt: row.task.updatedAt.toISOString(),
+  };
+}
+
+export async function getArtifactDetail(artifactId: string) {
+  const db = getDb();
+  const [row] = await db
+    .select({
+      artifact: translationArtifacts,
+      version: modVersions,
+      mod: mods,
+    })
+    .from(translationArtifacts)
+    .innerJoin(modVersions, eq(translationArtifacts.modVersionId, modVersions.id))
+    .innerJoin(mods, eq(modVersions.modRecordId, mods.id))
+    .where(eq(translationArtifacts.id, artifactId))
+    .limit(1);
+
+  return row ?? null;
+}
+
+/**
+ * Ensures the downloadable `.zip` resource pack exists in R2 `packs/`.
+ * If it was evicted by R2 lifecycle or cleanup cron, transparently rebuilds it
+ * in milliseconds from the durable `langs/` JSON bundle and uploads it back to R2.
+ */
+export async function ensureArtifactPackDownloadUrl(artifactId: string): Promise<{
+  downloadUrl: string;
+  fileName: string;
+  rebuilt: boolean;
+}> {
+  const detail = await getArtifactDetail(artifactId);
+  if (!detail) {
+    throw new Error("未找到对应的翻译成品");
+  }
+
+  const db = getDb();
+  const storage = getR2Storage();
+  let packKey = detail.artifact.packR2Key;
+  let rebuilt = false;
+
+  const needsRebuild =
+    !packKey || !(await storage.objectExists(packKey).then((r) => r.exists).catch(() => false));
+
+  if (needsRebuild) {
+    const rawJson = await storage.getObjectText(detail.artifact.langR2Key);
+    const bundle = JSON.parse(rawJson) as StoredLangBundle;
+
+    const { zipBytes } = buildResourcePackZip({
+      modName: detail.version.displayName,
+      modVersion: detail.version.modVersion,
+      mcVersion: detail.version.mcVersion,
+      targetLang: detail.artifact.targetLang,
+      namespaces: bundle.namespaces,
+      langFormat: detail.version.langFormat === "lang" ? "lang" : "json",
+    });
+
+    packKey = buildArtifactPackKey(artifactId);
+    await storage.putObject({
+      key: packKey,
+      body: zipBytes,
+      contentType: "application/zip",
+    });
+    rebuilt = true;
+  }
+
+  await db
+    .update(translationArtifacts)
+    .set({
+      packR2Key: packKey,
+      downloadCount: sql`${translationArtifacts.downloadCount} + 1`,
+      lastDownloadedAt: new Date(),
+      updatedAt: new Date(),
+    })
+    .where(eq(translationArtifacts.id, artifactId));
+
+  const safeModId = detail.version.modId.replace(/[^a-z0-9_.-]/gi, "_");
+  const safeVer = detail.version.modVersion.replace(/[^a-z0-9_.-]/gi, "_");
+  const fileName = `${safeModId}-${safeVer}-${detail.artifact.targetLang}-pack.zip`;
+
+  const { url } = await storage.createPresignedDownloadUrl({
+    key: packKey!,
+    downloadFileName: fileName,
+  });
+
+  return { downloadUrl: url, fileName, rebuilt };
+}

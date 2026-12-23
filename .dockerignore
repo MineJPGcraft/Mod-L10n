@@ -1,0 +1,25 @@
+# Git & editor
+.git
+.gitignore
+.vscode
+.idea
+
+# Dependencies & build outputs
+node_modules
+**/node_modules
+.next
+**/.next
+dist
+**/dist
+out
+coverage
+*.tsbuildinfo
+
+# Secrets & local files
+.env
+.env.*
+!.env.example
+*.log
+tmp
+Instruction.md
+README.md

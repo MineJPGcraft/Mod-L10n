@@ -1,0 +1,333 @@
+@import "tailwindcss";
+
+:root {
+  --surface-canvas-light: #f6f8f7;
+  --surface-canvas-dark: #0d1211;
+  --surface-card-light: #ffffff;
+  --surface-card-dark: #141c1a;
+  --surface-elevated-light: #edf3f0;
+  --surface-elevated-dark: #1b2623;
+
+  --text-primary-light: #101d18;
+  --text-primary-dark: #ebf4f0;
+  --text-muted-light: #495d55;
+  --text-muted-dark: #97aea5;
+
+  --border-subtle-light: #d5e0db;
+  --border-subtle-dark: #253631;
+
+  --brand-light: #0f7b55;
+  --brand-dark: #34d399;
+  --brand-hover-light: #0b6143;
+  --brand-hover-dark: #10b981;
+  --brand-on-light: #ffffff;
+  --brand-on-dark: #062117;
+
+  --danger-light: #b91c1c;
+  --danger-dark: #f87171;
+  --warning-light: #a16207;
+  --warning-dark: #fbbf24;
+
+  --surface-canvas: var(--surface-canvas-light);
+  --surface-card: var(--surface-card-light);
+  --surface-elevated: var(--surface-elevated-light);
+  --text-primary: var(--text-primary-light);
+  --text-muted: var(--text-muted-light);
+  --border-subtle: var(--border-subtle-light);
+  --brand: var(--brand-light);
+  --brand-hover: var(--brand-hover-light);
+  --brand-on: var(--brand-on-light);
+  --danger: var(--danger-light);
+  --warning: var(--warning-light);
+
+  /* Fallback for browsers without light-dark() */
+  @media (prefers-color-scheme: dark) {
+    --surface-canvas: var(--surface-canvas-dark);
+    --surface-card: var(--surface-card-dark);
+    --surface-elevated: var(--surface-elevated-dark);
+    --text-primary: var(--text-primary-dark);
+    --text-muted: var(--text-muted-dark);
+    --border-subtle: var(--border-subtle-dark);
+    --brand: var(--brand-dark);
+    --brand-hover: var(--brand-hover-dark);
+    --brand-on: var(--brand-on-dark);
+    --danger: var(--danger-dark);
+    --warning: var(--warning-dark);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --surface-canvas: light-dark(var(--surface-canvas-light), var(--surface-canvas-dark));
+    --surface-card: light-dark(var(--surface-card-light), var(--surface-card-dark));
+    --surface-elevated: light-dark(var(--surface-elevated-light), var(--surface-elevated-dark));
+    --text-primary: light-dark(var(--text-primary-light), var(--text-primary-dark));
+    --text-muted: light-dark(var(--text-muted-light), var(--text-muted-dark));
+    --border-subtle: light-dark(var(--border-subtle-light), var(--border-subtle-dark));
+    --brand: light-dark(var(--brand-light), var(--brand-dark));
+    --brand-hover: light-dark(var(--brand-hover-light), var(--brand-hover-dark));
+    --brand-on: light-dark(var(--brand-on-light), var(--brand-on-dark));
+    --danger: light-dark(var(--danger-light), var(--danger-dark));
+    --warning: light-dark(var(--warning-light), var(--warning-dark));
+  }
+
+  color-scheme: light dark;
+  accent-color: var(--brand);
+  --scrollbar-track: light-dark(#e8efec, #141c1a);
+  --scrollbar-thumb: light-dark(#6c8078, #556b63);
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+/* Reflect explicit user override from <meta name="color-scheme"> back into CSS */
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 999px;
+  }
+}
+
+html,
+body {
+  background-color: var(--surface-canvas);
+  color: var(--text-primary);
+  font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  line-height: 1.6;
+  min-block-size: 100dvh;
+}
+
+/* Visually hidden utility (accessible to screen readers; visible on focus for skip links) */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.skip-link:focus {
+  position: fixed;
+  inset-block-start: 0.75rem;
+  inset-inline-start: 0.75rem;
+  z-index: 100;
+  padding: 0.625rem 1rem;
+  border-radius: 0.5rem;
+  background: var(--brand);
+  color: var(--brand-on);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+:where(a:any-link, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2.5px solid var(--brand);
+  outline-offset: 2px;
+}
+
+/* Form controls inherit typography & avoid mobile zoom */
+input,
+select,
+textarea,
+button {
+  font: inherit;
+}
+
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+select,
+textarea {
+  font-size: max(1rem, 1em);
+  min-block-size: 44px;
+}
+
+/* Styled native <progress> */
+progress.l10n-progress {
+  appearance: none;
+  inline-size: 100%;
+  block-size: 0.625rem;
+  border-radius: 999px;
+  overflow: hidden;
+  border: none;
+  background-color: var(--surface-elevated);
+}
+
+progress.l10n-progress::-webkit-progress-bar {
+  background-color: var(--surface-elevated);
+  border-radius: 999px;
+}
+
+progress.l10n-progress::-webkit-progress-value {
+  background-color: var(--brand);
+  border-radius: 999px;
+  transition: width 220ms ease;
+}
+
+progress.l10n-progress::-moz-progress-bar {
+  background-color: var(--brand);
+  border-radius: 999px;
+}
+
+/* Responsive site navigation with native popover fallback */
+.site-header {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 40;
+  background: color-mix(in srgb, var(--surface-card) 88%, transparent);
+  backdrop-filter: blur(12px);
+  border-block-end: 1px solid var(--border-subtle);
+}
+
+.site-menu[popover] {
+  position: fixed;
+  inset: auto;
+  inset-block-start: 4.25rem;
+  inset-inline-end: 1rem;
+  inline-size: min(82dvw, 18rem);
+  padding: 0.75rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
+}
+
+@media (min-width: 768px) {
+  .menu-trigger-mobile {
+    display: none;
+  }
+}
+
+.nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-block-size: 40px;
+  padding: 0.375rem 0.875rem;
+  border-radius: 0.5rem;
+  color: var(--text-muted);
+  font-weight: 500;
+  text-decoration: none;
+  border-block-end: 2px solid transparent;
+  transition: color 150ms ease, background-color 150ms ease;
+}
+
+.nav-link:hover {
+  color: var(--text-primary);
+  background-color: var(--surface-elevated);
+}
+
+.nav-link[aria-current="page"] {
+  color: var(--brand);
+  font-weight: 700;
+  border-block-end-color: var(--brand);
+  background-color: color-mix(in srgb, var(--brand) 10%, transparent);
+}
+
+/* Responsive bilingual translation preview table */
+.table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: min(640px, 72dvh);
+  container-type: inline-size;
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.75rem;
+  background: var(--surface-card);
+}
+
+.bilingual-table {
+  inline-size: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: start;
+  --label-1: "键名 Key";
+  --label-2: "英文原文";
+  --label-3: "简体中文译文";
+}
+
+.bilingual-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background: var(--surface-elevated);
+}
+
+.bilingual-table th,
+.bilingual-table td {
+  padding: 0.75rem 1rem;
+  border-block-end: 1px solid var(--border-subtle);
+  vertical-align: top;
+  word-break: break-word;
+}
+
+.bilingual-table tbody th {
+  font-weight: 500;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+}
+
+@container (width < 640px) {
+  .bilingual-table,
+  .bilingual-table thead,
+  .bilingual-table tbody,
+  .bilingual-table tr,
+  .bilingual-table th,
+  .bilingual-table td {
+    display: block;
+  }
+
+  .bilingual-table thead {
+    display: none;
+  }
+
+  .bilingual-table tbody tr {
+    margin: 0.75rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: 0.625rem;
+    overflow: hidden;
+  }
+
+  .bilingual-table tbody th {
+    background: var(--surface-elevated);
+    border-block-end: 1px solid var(--border-subtle);
+  }
+
+  .bilingual-table td::before {
+    display: block;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    margin-block-end: 0.25rem;
+  }
+
+  .bilingual-table td:nth-child(2)::before {
+    content: var(--label-2);
+  }
+
+  .bilingual-table td:nth-child(3)::before {
+    content: var(--label-3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

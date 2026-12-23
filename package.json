@@ -1,0 +1,33 @@
+{
+  "name": "mod-l10n",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Minecraft Mod Automatic Localization Platform & Public Translation Plaza",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev:web": "npm --workspace @mod-l10n/web run dev",
+    "dev:worker": "npm --workspace @mod-l10n/worker run dev",
+    "build": "npm --workspace @mod-l10n/web run build && npm --workspace @mod-l10n/worker run build",
+    "build:web": "npm --workspace @mod-l10n/web run build",
+    "build:worker": "npm --workspace @mod-l10n/worker run build",
+    "typecheck": "npm --workspace @mod-l10n/shared run typecheck && npm --workspace @mod-l10n/core run typecheck && npm --workspace @mod-l10n/db run typecheck && npm --workspace @mod-l10n/storage run typecheck && npm --workspace @mod-l10n/translator run typecheck && npm --workspace @mod-l10n/worker run typecheck && npm --workspace @mod-l10n/web run typecheck",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "db:generate": "npm --workspace @mod-l10n/db run generate",
+    "db:migrate": "npm --workspace @mod-l10n/db run migrate",
+    "db:seed": "npm --workspace @mod-l10n/db run seed"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "tsx": "^4.23.16",
+    "typescript": "^5.8.3",
+    "vitest": "^5.1.2"
+  }
+}

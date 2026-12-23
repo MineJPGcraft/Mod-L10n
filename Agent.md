@@ -110,7 +110,10 @@ awaiting_upload ──(POST /api/tasks/[id]/confirm)──► queued_parse
 5. **前端样式与无障碍标准（Modern Web Guidance）**
    - 主题系统基于 `<meta name="color-scheme" content="light dark">` + 内联防 FOUC `<script>` + `:root { color-scheme: light dark }` + `:has(> head > meta[name="color-scheme"][content="dark|light"])` + `light-dark()`（带 `@media (prefers-color-scheme: dark)` 回退）。切回与 OS 一致的模式时会删除 `localStorage["color-scheme"]`，不要改成永远写入 `.dark` class。
    - 搜索表单使用 `<search>`，移动端菜单使用原生 `popover="auto"`，词条对照表使用语义化 `<table>` + `tabindex="0" role="region"` + `@container (width < 640px)` 堆叠布局，动态反馈使用 `role="status"` / `role="alert"` 与原生 `<progress>`。
-6. **包管理与跨平台构建注意事项**
+6. **Cloudflare R2 + AWS SDK v3 预签名上传与回退**
+   - `@aws-sdk/client-s3 >= 3.729` 默认启用 `requestChecksumCalculation: "WHEN_SUPPORTED"`，会在预签名 PUT URL 中注入 `x-amz-checksum-crc32=AAAAAA==` 导致浏览器直传 Cloudflare R2 失败。因此 [packages/storage/src/client.ts](file:///d:/Data/Repositories/Mod-L10n/packages/storage/src/client.ts) 必须保留 `requestChecksumCalculation: "WHEN_REQUIRED"` 与 `responseChecksumValidation: "WHEN_REQUIRED"`，且预签名 PUT 不签 `ContentLength`。
+   - 前端上传优先走预签名直传 R2，失败时自动无缝降级为同源中转 `PUT /api/tasks/[id]/upload`；且 `/api/tasks/prepare` 命中历史 `awaiting_upload` 任务时会重新签发 `uploadUrl` 或自动确认入队，绝不直接跳转死任务。
+7. **包管理与跨平台构建注意事项**
    - 根目录使用 `npm` workspaces（`"workspaces": ["apps/*", "packages/*"]`）且同时保留 `pnpm-workspace.yaml`，内部包依赖统一写 `"*"` 以同时兼容 `npm` 与 `pnpm`。
    - Windows 本地若遇到 PowerShell 策略拦截 `npm.ps1`，直接运行 `npm.cmd` / `npx.cmd`。
    - `Dockerfile.web` 与 `Dockerfile.worker` 在 Linux 容器内执行 `npm install --no-audit --no-fund`（而非直接依赖 Windows 生成的 lockfile + `--ignore-scripts`），确保 `@tailwindcss/oxide`、`lightningcss`、`@next/swc` 等对应架构（`linux/amd64` & `linux/arm64`）的原生 optionalDependencies 正确安装。

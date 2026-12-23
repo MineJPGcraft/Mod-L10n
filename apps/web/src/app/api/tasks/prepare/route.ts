@@ -19,6 +19,7 @@ import {
 import { buildTmpModKey, getR2Storage } from "@mod-l10n/storage";
 import { getCurrentUserWithRole } from "@/lib/admin";
 import { ensureArtifactPackDownloadUrl } from "@/lib/data";
+import { markUploadedAndEnqueueParse } from "@/lib/enqueue-parse";
 
 export async function POST(request: Request) {
   const env = getEnv();
@@ -138,6 +139,7 @@ export async function POST(request: Request) {
     .select({
       id: translationTasks.id,
       status: translationTasks.status,
+      tmpR2Key: translationTasks.tmpR2Key,
     })
     .from(translationTasks)
     .where(
@@ -150,6 +152,49 @@ export async function POST(request: Request) {
     .limit(1);
 
   if (inflight) {
+    // If an earlier attempt stalled in `awaiting_upload`, never redirect blindly to a stuck task:
+    // either finalize it if the file already reached R2, or re-issue a fresh presigned URL so the user can upload it now.
+    if (inflight.status === "awaiting_upload") {
+      const storage = getR2Storage();
+      const tmpKey = inflight.tmpR2Key ?? buildTmpModKey(inflight.id);
+
+      const alreadyUploaded = await storage
+        .objectExists(tmpKey)
+        .then((r) => r.exists)
+        .catch(() => false);
+
+      if (alreadyUploaded) {
+        await markUploadedAndEnqueueParse(inflight.id);
+        return NextResponse.json({
+          outcome: "joined_existing",
+          taskId: inflight.id,
+          status: "queued_parse",
+        } satisfies PrepareTaskResponse);
+      }
+
+      const { url: uploadUrl, expiresInSeconds } = await storage.createPresignedUploadUrl({
+        key: tmpKey,
+      });
+
+      await db
+        .update(translationTasks)
+        .set({
+          tmpR2Key: tmpKey,
+          fileName,
+          fileSize,
+          updatedAt: new Date(),
+        })
+        .where(eq(translationTasks.id, inflight.id));
+
+      return NextResponse.json({
+        outcome: "upload_required",
+        taskId: inflight.id,
+        uploadUrl,
+        tmpR2Key: tmpKey,
+        expiresInSeconds,
+      } satisfies PrepareTaskResponse);
+    }
+
     const response: PrepareTaskResponse = {
       outcome: "joined_existing",
       taskId: inflight.id,

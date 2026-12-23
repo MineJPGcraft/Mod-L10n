@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { getDb, translationTasks } from "@mod-l10n/db";
-import { ERROR_CODES, QUEUE_NAMES } from "@mod-l10n/shared";
+import { ERROR_CODES } from "@mod-l10n/shared";
 import { getR2Storage } from "@mod-l10n/storage";
-import { getBossProducer } from "@/lib/boss";
+import { markUploadedAndEnqueueParse } from "@/lib/enqueue-parse";
 
 export async function POST(
   _request: Request,
@@ -37,42 +37,33 @@ export async function POST(
     );
   }
 
-  const storage = getR2Storage();
-  const exists = await storage.objectExists(task.tmpR2Key);
-  if (!exists.exists) {
+  try {
+    const storage = getR2Storage();
+    const exists = await storage.objectExists(task.tmpR2Key);
+    if (!exists.exists) {
+      return NextResponse.json(
+        {
+          errorCode: ERROR_CODES.UPLOAD_MISSING,
+          message: "尚未在对象存储检测到已上传的文件，请重新上传",
+        },
+        { status: 400 },
+      );
+    }
+
+    await markUploadedAndEnqueueParse(taskId);
+
+    return NextResponse.json({
+      taskId,
+      status: "queued_parse",
+    });
+  } catch (err) {
+    console.error("[api/tasks/confirm] failed:", err);
     return NextResponse.json(
       {
-        errorCode: ERROR_CODES.UPLOAD_MISSING,
-        message: "尚未在对象存储检测到已上传的文件，请重试上传",
+        errorCode: ERROR_CODES.INTERNAL_ERROR,
+        message: err instanceof Error ? `确认入队失败：${err.message}` : "确认入队失败",
       },
-      { status: 400 },
+      { status: 500 },
     );
   }
-
-  // Transition state to queued_parse and enqueue parse job in pg-boss
-  await db
-    .update(translationTasks)
-    .set({
-      status: "queued_parse",
-      updatedAt: new Date(),
-    })
-    .where(eq(translationTasks.id, taskId));
-
-  const boss = await getBossProducer();
-  await boss.send(
-    QUEUE_NAMES.MOD_PARSE,
-    { taskId },
-    {
-      singletonKey: `parse:${taskId}`,
-      retryLimit: 2,
-      retryDelay: 10,
-      retryBackoff: true,
-      expireInSeconds: 300,
-    },
-  );
-
-  return NextResponse.json({
-    taskId,
-    status: "queued_parse",
-  });
 }

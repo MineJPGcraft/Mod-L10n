@@ -34,6 +34,9 @@ export class R2StorageClient {
       region: config.region,
       endpoint: config.endpoint,
       forcePathStyle: config.endpoint.includes("localhost") || config.endpoint.includes("127.0.0.1"),
+      // Critical for Cloudflare R2 & browser presigned PUT compatibility (AWS SDK >= 3.729)
+      requestChecksumCalculation: "WHEN_REQUIRED",
+      responseChecksumValidation: "WHEN_REQUIRED",
       credentials: {
         accessKeyId: config.accessKeyId,
         secretAccessKey: config.secretAccessKey,
@@ -52,7 +55,6 @@ export class R2StorageClient {
       Bucket: this.bucket,
       Key: params.key,
       ContentType: params.contentType ?? "application/java-archive",
-      ...(params.contentLength ? { ContentLength: params.contentLength } : {}),
     });
     const url = await getSignedUrl(this.client, command, { expiresIn: expiresInSeconds });
     return { url, expiresInSeconds };

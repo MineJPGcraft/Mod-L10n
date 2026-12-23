@@ -38,6 +38,26 @@ export function TaskMonitor({ initialTask }: { initialTask: TaskSnapshot }) {
   const [streamState, setStreamState] = useState<"live" | "polling" | "closed">(
     TERMINAL_TASK_STATUSES.includes(initialTask.status) ? "closed" : "live",
   );
+  const [confirming, setConfirming] = useState(false);
+  const [confirmMessage, setConfirmMessage] = useState<string | null>(null);
+
+  const retryConfirm = async () => {
+    setConfirming(true);
+    setConfirmMessage(null);
+    try {
+      const res = await fetch(`/api/tasks/${task.id}/confirm`, { method: "POST" });
+      const body = await res.json();
+      if (!res.ok) {
+        setConfirmMessage(body.message ?? "文件尚未上传完成，请返回上传页重新选择该模组文件");
+      } else {
+        setConfirmMessage("已确认上传并派发解析任务！");
+      }
+    } catch {
+      setConfirmMessage("网络错误，请稍后重试");
+    } finally {
+      setConfirming(false);
+    }
+  };
 
   useEffect(() => {
     if (TERMINAL_TASK_STATUSES.includes(task.status)) {
@@ -246,6 +266,49 @@ export function TaskMonitor({ initialTask }: { initialTask: TaskSnapshot }) {
             aria-label="词条翻译进度"
           />
         </div>
+
+        {/* Recovery prompt if task is stuck in awaiting_upload */}
+        {task.status === "awaiting_upload" && (
+          <div
+            role="status"
+            className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border p-4 text-sm"
+            style={{
+              borderColor: "var(--warning)",
+              backgroundColor: "color-mix(in srgb, var(--warning) 8%, transparent)",
+            }}
+          >
+            <div className="space-y-1">
+              <p className="font-semibold">文件尚未确认入队</p>
+              <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+                如果上一次上传中断，点击“重新上传该模组”选择同一个 .jar 文件即可自动续传并开始翻译；如果文件已传完可点右侧检测入队。
+              </p>
+              {confirmMessage && (
+                <p className="text-xs font-medium" style={{ color: "var(--warning)" }}>
+                  {confirmMessage}
+                </p>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={confirming}
+                onClick={retryConfirm}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold"
+                style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--surface-card)" }}
+              >
+                {confirming && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+                <span>检测文件并开始</span>
+              </button>
+              <Link
+                href="/upload"
+                className="inline-flex min-h-9 items-center rounded-lg px-3.5 text-xs font-semibold no-underline"
+                style={{ backgroundColor: "var(--brand)", color: "var(--brand-on)" }}
+              >
+                重新上传该模组
+              </Link>
+            </div>
+          </div>
+        )}
 
         {/* Error Box */}
         {isFailed && (

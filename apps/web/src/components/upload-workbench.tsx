@@ -19,6 +19,7 @@ type Stage =
   | "hashing"
   | "preparing"
   | "uploading"
+  | "uploading_fallback"
   | "confirming"
   | "instant_reuse"
   | "error";
@@ -31,14 +32,14 @@ async function computeFileSha256(file: File): Promise<string> {
     .join("");
 }
 
-function uploadWithProgress(
-  uploadUrl: string,
+function putFileWithProgress(
+  targetUrl: string,
   file: File,
   onProgress: (percent: number) => void,
-): Promise<void> {
+): Promise<string> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("PUT", uploadUrl, true);
+    xhr.open("PUT", targetUrl, true);
     xhr.setRequestHeader("Content-Type", "application/java-archive");
 
     xhr.upload.onprogress = (event) => {
@@ -50,12 +51,19 @@ function uploadWithProgress(
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
         onProgress(100);
-        resolve();
+        resolve(xhr.responseText);
       } else {
-        reject(new Error(`R2 直传失败（HTTP ${xhr.status}），请检查 R2 CORS 配置`));
+        let serverMsg = "";
+        try {
+          const parsed = JSON.parse(xhr.responseText) as { message?: string };
+          if (parsed.message) serverMsg = `：${parsed.message}`;
+        } catch {
+          // Non-JSON response (e.g. R2 XML error)
+        }
+        reject(new Error(`上传失败（HTTP ${xhr.status}${serverMsg}）`));
       }
     };
-    xhr.onerror = () => reject(new Error("网络错误：无法连接到对象存储 R2"));
+    xhr.onerror = () => reject(new Error("网络或 CORS 错误：直传目标地址不可达"));
     xhr.send(file);
   });
 }
@@ -152,15 +160,26 @@ export function UploadWorkbench({ maxSizeMb }: { maxSizeMb: number }) {
 
       setStage("uploading");
       setUploadPercent(0);
-      await uploadWithProgress(data.uploadUrl, selectedFile, setUploadPercent);
+      let uploadedViaDirectR2 = false;
+      try {
+        await putFileWithProgress(data.uploadUrl, selectedFile, setUploadPercent);
+        uploadedViaDirectR2 = true;
+      } catch {
+        // Automatic same-origin proxy fallback when R2 direct PUT fails (CORS / network / proxy)
+        setStage("uploading_fallback");
+        setUploadPercent(0);
+        await putFileWithProgress(`/api/tasks/${data.taskId}/upload`, selectedFile, setUploadPercent);
+      }
 
-      setStage("confirming");
-      const confirmRes = await fetch(`/api/tasks/${data.taskId}/confirm`, {
-        method: "POST",
-      });
-      const confirmBody = await confirmRes.json();
-      if (!confirmRes.ok) {
-        throw new Error(confirmBody.message ?? "确认上传并入队失败");
+      if (uploadedViaDirectR2) {
+        setStage("confirming");
+        const confirmRes = await fetch(`/api/tasks/${data.taskId}/confirm`, {
+          method: "POST",
+        });
+        const confirmBody = await confirmRes.json();
+        if (!confirmRes.ok) {
+          throw new Error(confirmBody.message ?? "确认上传并入队失败");
+        }
       }
 
       router.push(`/tasks/${data.taskId}`);
@@ -174,6 +193,7 @@ export function UploadWorkbench({ maxSizeMb }: { maxSizeMb: number }) {
     stage === "hashing" ||
     stage === "preparing" ||
     stage === "uploading" ||
+    stage === "uploading_fallback" ||
     stage === "confirming";
 
   return (
@@ -266,6 +286,7 @@ export function UploadWorkbench({ maxSizeMb }: { maxSizeMb: number }) {
                     {stage === "hashing" && "正在计算 SHA-256 查重…"}
                     {stage === "preparing" && "校验配额与秒传…"}
                     {stage === "uploading" && `正在直传 R2 (${uploadPercent}%)…`}
+                    {stage === "uploading_fallback" && `直传受限，正通过服务端中转上传 (${uploadPercent}%)…`}
                     {stage === "confirming" && "正在派发解析任务…"}
                   </span>
                 </>
@@ -279,10 +300,14 @@ export function UploadWorkbench({ maxSizeMb }: { maxSizeMb: number }) {
           </div>
         )}
 
-        {stage === "uploading" && (
+        {(stage === "uploading" || stage === "uploading_fallback") && (
           <div className="mt-4 space-y-1.5" role="status" aria-live="polite">
             <div className="flex justify-between text-xs font-medium" style={{ color: "var(--text-muted)" }}>
-              <span>通过预签名 URL 直传至对象存储</span>
+              <span>
+                {stage === "uploading"
+                  ? "通过预签名 URL 直传至对象存储"
+                  : "已自动切换至服务端同源中转上传并入队"}
+              </span>
               <span>{uploadPercent}%</span>
             </div>
             <progress className="l10n-progress" value={uploadPercent} max={100} />

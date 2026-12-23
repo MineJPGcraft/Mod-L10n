@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { SiteHeader } from "@/components/site-header";
-import { getServerSession, isCasdoorConfigured } from "@/lib/auth";
+import { getCurrentUserWithRole } from "@/lib/admin";
+import { isCasdoorConfigured } from "@/lib/auth";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -19,7 +20,7 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const session = await getServerSession();
+  const currentUser = await getCurrentUserWithRole();
   const casdoorEnabled = isCasdoorConfigured();
 
   return (
@@ -34,11 +35,12 @@ export default async function RootLayout({
         </a>
         <SiteHeader
           user={
-            session?.user
+            currentUser
               ? {
-                  name: session.user.name,
-                  email: session.user.email,
-                  image: session.user.image ?? null,
+                  name: currentUser.name,
+                  email: currentUser.email,
+                  image: currentUser.image ?? null,
+                  role: currentUser.role,
                 }
               : null
           }

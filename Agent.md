@@ -48,8 +48,8 @@
 | `@mod-l10n/translator` | `packages/translator/src/fast-pipeline.ts` | `runFastTranslationPipeline`（Vercel AI SDK `ToolLoopAgent`、`lookupGlossary`/`validateBatch` 工具、`modGlossary` 一致性锚点、Checkpoint 回调） |
 | `@mod-l10n/translator` | `packages/translator/src/agent-fallback.ts` | `runAgentFallbackPipeline`（隔离目录、敏感环境变量清洗、外部沙箱命令钩子 + 内置只读探索 Agent + 嵌套 JAR 展开） |
 | `@mod-l10n/worker` | `apps/worker/src/index.ts` & `jobs/*.ts` | 4 条 `pg-boss` 队列调度、`parse-worker-thread.ts`（>4MB 卸载 SHA-256 到 `worker_threads`）、`finalize-artifact.ts` 公共落库、优雅停机 |
-| `@mod-l10n/web` | `apps/web/src/proxy.ts` & `src/lib/*` | Next.js 16 Proxy 安全头与 SSE 防缓冲、Better Auth Casdoor OIDC、轻量 `PgBoss` 生产者、`ensureArtifactPackDownloadUrl` |
-| `@mod-l10n/web` | `apps/web/src/app/**` & `src/components/*` | 资源广场 SSR、上传工作台、SSE 进度监控、响应式双语对照表、全套 API Route Handlers |
+| `@mod-l10n/web` | `apps/web/src/proxy.ts` & `src/lib/*` | Next.js 16 Proxy 安全头与 SSE 防缓冲、Better Auth Casdoor OIDC、管理员权限守卫 `requireAdmin()` / `getCurrentUserWithRole()`（支持 `ADMIN_EMAILS` 自动提权与封禁校验）、轻量 `PgBoss` 生产者、`ensureArtifactPackDownloadUrl` |
+| `@mod-l10n/web` | `apps/web/src/app/**` & `src/components/*` | 资源广场 SSR、上传工作台、SSE 进度监控、响应式双语对照表、`/admin` 管理控制台（成品/任务/术语库/用户权限）与全套 API Route Handlers |
 
 ---
 

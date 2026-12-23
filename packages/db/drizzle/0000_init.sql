@@ -10,9 +10,15 @@ CREATE TABLE IF NOT EXISTS "user" (
   "email" text NOT NULL UNIQUE,
   "email_verified" boolean DEFAULT false NOT NULL,
   "image" text,
+  "role" text DEFAULT 'user' NOT NULL,
+  "banned" boolean DEFAULT false NOT NULL,
+  "ban_reason" text,
   "created_at" timestamptz DEFAULT now() NOT NULL,
   "updated_at" timestamptz DEFAULT now() NOT NULL
 );
+ALTER TABLE "user" ADD COLUMN IF NOT EXISTS "role" text DEFAULT 'user' NOT NULL;
+ALTER TABLE "user" ADD COLUMN IF NOT EXISTS "banned" boolean DEFAULT false NOT NULL;
+ALTER TABLE "user" ADD COLUMN IF NOT EXISTS "ban_reason" text;
 
 CREATE TABLE IF NOT EXISTS "session" (
   "id" text PRIMARY KEY NOT NULL,

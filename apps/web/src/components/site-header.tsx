@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Box, ListChecks, LogIn, LogOut, Menu, Sparkles, Upload } from "lucide-react";
+import { Box, ListChecks, LogIn, LogOut, Menu, Shield, Sparkles, Upload } from "lucide-react";
 import { authClient, signInWithMcjpg } from "@/lib/auth-client";
 import { ThemeToggle } from "./theme-toggle";
 
@@ -11,11 +11,12 @@ interface SiteHeaderProps {
     name: string;
     email: string;
     image: string | null;
+    role: "user" | "admin";
   } | null;
   casdoorEnabled: boolean;
 }
 
-const NAV_ITEMS = [
+const BASE_NAV_ITEMS = [
   { href: "/", label: "资源广场", icon: Sparkles },
   { href: "/upload", label: "上传汉化", icon: Upload },
   { href: "/tasks", label: "我的任务", icon: ListChecks },
@@ -23,6 +24,10 @@ const NAV_ITEMS = [
 
 export function SiteHeader({ user, casdoorEnabled }: SiteHeaderProps) {
   const pathname = usePathname();
+  const navItems =
+    user?.role === "admin"
+      ? [...BASE_NAV_ITEMS, { href: "/admin", label: "管理后台", icon: Shield } as const]
+      : [...BASE_NAV_ITEMS];
 
   const isCurrent = (href: string) =>
     href === "/" ? pathname === "/" : pathname.startsWith(href);
@@ -59,7 +64,7 @@ export function SiteHeader({ user, casdoorEnabled }: SiteHeaderProps) {
         <nav aria-label="主导航" className="flex items-center gap-2">
           {/* Desktop inline nav */}
           <ul className="hidden items-center gap-1 md:flex" role="list">
-            {NAV_ITEMS.map(({ href, label, icon: Icon }) => (
+            {navItems.map(({ href, label, icon: Icon }) => (
               <li key={href}>
                 <Link
                   href={href}
@@ -96,7 +101,7 @@ export function SiteHeader({ user, casdoorEnabled }: SiteHeaderProps) {
             popover="auto"
             role="list"
           >
-            {NAV_ITEMS.map(({ href, label, icon: Icon }) => (
+            {navItems.map(({ href, label, icon: Icon }) => (
               <li key={href}>
                 <Link
                   href={href}

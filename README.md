@@ -146,6 +146,7 @@ Mod-L10n/
 | `CASDOOR_CLIENT_ID` | 条件 | `""` | Casdoor 应用 Client ID |
 | `CASDOOR_CLIENT_SECRET` | 条件 | `""` | Casdoor 应用 Client Secret |
 | `ALLOW_ANONYMOUS_UPLOAD` | 否 | `false` | 设为 `true` 允许未登录用户上传翻译任务 |
+| `ADMIN_EMAILS` | 否 | `""` | 逗号分隔的初始管理员邮箱，登录后自动授予管理员角色（访问 `/admin`） |
 | `R2_ENDPOINT` | **是** | — | R2 S3 兼容 Endpoint URL |
 | `R2_REGION` | 否 | `auto` | R2 区域标识（通常为 `auto`） |
 | `R2_BUCKET` | **是** | `mod-l10n` | R2 存储桶名称 |
@@ -325,6 +326,11 @@ npm run dev:worker
 | `GET /api/plaza` | 公开资源广场分页搜索（`q`、`loader`、`mcVersion`、`page`） |
 | `GET /api/artifacts/[id]/download` | 获取资源包下载链接（`mode=redirect\|json`）；冷包自动从 `langs/` 秒级重建 |
 | `GET /api/artifacts/[id]/preview` | 预览并筛选成品双语词条对照（`q`、`limit`、`offset`） |
+| `GET/POST /api/admin/overview` | 管理员概览指标与手动触发 `system.cleanup` 清理巡检 |
+| `GET/PATCH/DELETE /api/admin/artifacts` | 管理员上下架成品、强制重建资源包 ZIP、删除成品与 R2 文件 |
+| `GET/POST/DELETE /api/admin/tasks` | 管理员查看全站任务、一键重试/切高级模式重试、强制终止释放锁 |
+| `GET/POST/PATCH/DELETE /api/admin/glossary` | 管理员增删改查 MC 标准译名库（支持 JSON / `en=zh` 批量导入） |
+| `GET/PATCH /api/admin/users` | 管理员授权/取消管理员、封禁/解封滥用账号 |
 
 ---
 

@@ -1,0 +1,44 @@
+import { NextResponse } from "next/server";
+import { desc, eq, ilike, or, sql } from "drizzle-orm";
+import { getDb, translationTasks, user } from "@mod-l10n/db";
+import { requireAdmin } from "@/lib/admin";
+
+export async function GET(request: Request) {
+  const authCheck = await requireAdmin();
+  if (authCheck.error) return authCheck.error;
+
+  const { searchParams } = new URL(request.url);
+  const q = (searchParams.get("q") ?? "").trim();
+  const limit = Math.min(Math.max(Number(searchParams.get("limit") ?? 50), 1), 100);
+
+  const db = getDb();
+  const whereClause = q
+    ? or(ilike(user.name, `%${q}%`), ilike(user.email, `%${q}%`))
+    : undefined;
+
+  const rows = await db
+    .select({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      banned: user.banned,
+      banReason: user.banReason,
+      createdAt: user.createdAt,
+      taskCount: sql<number>`count(${translationTasks.id})::int`,
+    })
+    .from(user)
+    .leftJoin(translationTasks, eq(translationTasks.userId, user.id))
+    .where(whereClause)
+    .groupBy(user.id)
+    .orderBy(desc(user.createdAt))
+    .limit(limit);
+
+  return NextResponse.json({
+    currentAdminId: authCheck.admin.id,
+    items: rows.map((r) => ({
+      ...r,
+      createdAt: r.createdAt.toISOString(),
+    })),
+  });
+}

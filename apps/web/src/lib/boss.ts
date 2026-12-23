@@ -18,7 +18,9 @@ export async function getBossProducer(): Promise<PgBoss> {
         console.error("[web:pg-boss] error:", err);
       });
       await boss.start();
-      await boss.createQueue(QUEUE_NAMES.MOD_PARSE);
+      for (const name of Object.values(QUEUE_NAMES)) {
+        await boss.createQueue(name);
+      }
       return boss;
     })();
   }

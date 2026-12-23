@@ -17,13 +17,25 @@ import {
   type TaskStatus,
 } from "@mod-l10n/shared";
 import { buildTmpModKey, getR2Storage } from "@mod-l10n/storage";
-import { getServerSession } from "@/lib/auth";
+import { getCurrentUserWithRole } from "@/lib/admin";
 import { ensureArtifactPackDownloadUrl } from "@/lib/data";
 
 export async function POST(request: Request) {
   const env = getEnv();
-  const session = await getServerSession();
-  const userId = session?.user?.id ?? null;
+  const currentUser = await getCurrentUserWithRole();
+  const userId = currentUser?.id ?? null;
+
+  if (currentUser?.banned) {
+    return NextResponse.json(
+      {
+        errorCode: ERROR_CODES.USER_BANNED,
+        message: currentUser.banReason
+          ? `你的账号已被限制提交任务：${currentUser.banReason}`
+          : "你的账号已被管理员限制提交翻译任务",
+      },
+      { status: 403 },
+    );
+  }
 
   if (!userId && !env.ALLOW_ANONYMOUS_UPLOAD) {
     return NextResponse.json(

@@ -20,6 +20,7 @@ const envSchema = z.object({
   CASDOOR_CLIENT_ID: z.string().optional().default(""),
   CASDOOR_CLIENT_SECRET: z.string().optional().default(""),
   ALLOW_ANONYMOUS_UPLOAD: booleanString.default(false),
+  ADMIN_EMAILS: z.string().optional().default(""),
 
   R2_ENDPOINT: z.string().default("http://localhost:9000"),
   R2_REGION: z.string().default("auto"),

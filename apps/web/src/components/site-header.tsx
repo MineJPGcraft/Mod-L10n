@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Box,
   Compass,
   ListChecks,
   LogIn,
@@ -198,16 +197,23 @@ export function SiteHeader({ user, casdoorEnabled }: SiteHeaderProps) {
               className="inline-flex items-center gap-2.5 text-base font-extrabold tracking-tight no-underline"
               style={{ color: "var(--text-primary)" }}
             >
-              <span
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg"
-                style={{
-                  backgroundColor: "var(--brand)",
-                  color: "var(--brand-on)",
-                }}
-              >
-                <Box className="h-4.5 w-4.5" aria-hidden="true" />
+              <img
+                src="/logo.png"
+                alt=""
+                width={32}
+                height={32}
+                aria-hidden="true"
+                className="h-8 w-8 shrink-0 rounded-lg object-contain"
+              />
+              <span className="flex items-baseline gap-1.5">
+                <span>Mod-L10n</span>
+                <span
+                  className="hidden text-[11px] font-semibold sm:inline"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  MCJPG
+                </span>
               </span>
-              <span>Mod-L10n</span>
             </Link>
           </div>
 
@@ -241,16 +247,27 @@ export function SiteHeader({ user, casdoorEnabled }: SiteHeaderProps) {
                     color: "var(--text-primary)",
                   }}
                 >
-                  <span
-                    className="inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold"
-                    style={{
-                      backgroundColor: "color-mix(in oklab, var(--brand) 16%, transparent)",
-                      color: "var(--brand)",
-                    }}
-                    aria-hidden="true"
-                  >
-                    {userInitial}
-                  </span>
+                  {user.image ? (
+                    <img
+                      src={user.image}
+                      alt=""
+                      width={24}
+                      height={24}
+                      aria-hidden="true"
+                      className="h-6 w-6 shrink-0 rounded-full object-cover"
+                    />
+                  ) : (
+                    <span
+                      className="inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold"
+                      style={{
+                        backgroundColor: "color-mix(in oklab, var(--brand) 16%, transparent)",
+                        color: "var(--brand)",
+                      }}
+                      aria-hidden="true"
+                    >
+                      {userInitial}
+                    </span>
+                  )}
                   <span className="max-w-32 truncate">{user.name}</span>
                 </span>
                 <button
@@ -300,16 +317,20 @@ export function SiteHeader({ user, casdoorEnabled }: SiteHeaderProps) {
                 className="inline-flex items-center gap-2 text-base font-extrabold no-underline"
                 style={{ color: "var(--text-primary)" }}
               >
-                <span
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg"
-                  style={{
-                    backgroundColor: "var(--brand)",
-                    color: "var(--brand-on)",
-                  }}
-                >
-                  <Box className="h-4.5 w-4.5" aria-hidden="true" />
+                <img
+                  src="/logo.png"
+                  alt=""
+                  width={32}
+                  height={32}
+                  aria-hidden="true"
+                  className="h-8 w-8 shrink-0 rounded-lg object-contain"
+                />
+                <span className="flex items-baseline gap-1.5">
+                  <span>Mod-L10n</span>
+                  <span className="text-[11px] font-semibold" style={{ color: "var(--text-muted)" }}>
+                    MCJPG
+                  </span>
                 </span>
-                <span>Mod-L10n</span>
               </Link>
               <button
                 type="button"
@@ -350,16 +371,27 @@ export function SiteHeader({ user, casdoorEnabled }: SiteHeaderProps) {
               {user ? (
                 <div className="space-y-3">
                   <div className="flex items-center gap-2.5">
-                    <span
-                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-bold"
-                      style={{
-                        backgroundColor: "color-mix(in oklab, var(--brand) 16%, transparent)",
-                        color: "var(--brand)",
-                      }}
-                      aria-hidden="true"
-                    >
-                      {userInitial}
-                    </span>
+                    {user.image ? (
+                      <img
+                        src={user.image}
+                        alt=""
+                        width={36}
+                        height={36}
+                        aria-hidden="true"
+                        className="h-9 w-9 shrink-0 rounded-full object-cover"
+                      />
+                    ) : (
+                      <span
+                        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-bold"
+                        style={{
+                          backgroundColor: "color-mix(in oklab, var(--brand) 16%, transparent)",
+                          color: "var(--brand)",
+                        }}
+                        aria-hidden="true"
+                      >
+                        {userInitial}
+                      </span>
+                    )}
                     <div className="min-w-0">
                       <p className="truncate text-sm font-semibold">{user.name}</p>
                       <p className="truncate text-xs" style={{ color: "var(--text-muted)" }}>

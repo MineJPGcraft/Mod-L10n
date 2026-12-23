@@ -32,6 +32,7 @@ export async function GET(request: Request) {
       banReason: user.banReason,
       createdAt: user.createdAt,
       taskCount: sql<number>`count(${translationTasks.id})::int`,
+      artifactCount: sql<number>`count(DISTINCT ${translationTasks.artifactId}) FILTER (WHERE ${translationTasks.artifactId} IS NOT NULL)::int`,
     })
     .from(user)
     .leftJoin(translationTasks, eq(translationTasks.userId, user.id))

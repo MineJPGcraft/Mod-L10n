@@ -10,7 +10,8 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const status = (searchParams.get("status") ?? "all").trim();
   const q = (searchParams.get("q") ?? "").trim();
-  const limit = Math.min(Math.max(Number(searchParams.get("limit") ?? 50), 1), 100);
+  const userId = (searchParams.get("userId") ?? "").trim();
+  const limit = Math.min(Math.max(Number(searchParams.get("limit") ?? 20), 1), 100);
   const offset = Math.max(Number(searchParams.get("offset") ?? 0), 0);
 
   const db = getDb();
@@ -18,6 +19,9 @@ export async function GET(request: Request) {
 
   if (status && status !== "all") {
     conditions.push(eq(translationTasks.status, status));
+  }
+  if (userId) {
+    conditions.push(eq(translationTasks.userId, userId));
   }
   if (q) {
     const pattern = `%${q}%`;
@@ -27,6 +31,8 @@ export async function GET(request: Request) {
         ilike(translationTasks.uploadSha256, pattern),
         ilike(modVersions.modId, pattern),
         ilike(modVersions.displayName, pattern),
+        ilike(user.name, pattern),
+        ilike(user.email, pattern),
       )!,
     );
   }
@@ -37,6 +43,7 @@ export async function GET(request: Request) {
     .select({ count: sql<number>`count(*)::int` })
     .from(translationTasks)
     .leftJoin(modVersions, eq(translationTasks.modVersionId, modVersions.id))
+    .leftJoin(user, eq(translationTasks.userId, user.id))
     .where(whereClause);
 
   const rows = await db
@@ -72,6 +79,9 @@ export async function GET(request: Request) {
       errorDetail: task.errorDetail,
       attempt: task.attempt,
       artifactId: task.artifactId,
+      submitterId: task.userId,
+      submitterName: submitterName ?? null,
+      submitterEmail: submitterEmail ?? null,
       submitter: submitterEmail ? `${submitterName ?? ""} (${submitterEmail})`.trim() : "匿名/系统",
       modInfo: version
         ? {

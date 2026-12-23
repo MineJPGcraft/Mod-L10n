@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
-import { getDb, user } from "@mod-l10n/db";
+import { getDb, translationTasks, user } from "@mod-l10n/db";
 import { requireAdmin } from "@/lib/admin";
 
 const patchUserSchema = z.object({
@@ -9,6 +9,49 @@ const patchUserSchema = z.object({
   banned: z.boolean().optional(),
   banReason: z.string().trim().max(200).nullable().optional(),
 });
+
+export async function GET(
+  _request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  const authCheck = await requireAdmin();
+  if (authCheck.error) return authCheck.error;
+
+  const { id } = await context.params;
+  const db = getDb();
+
+  const [row] = await db
+    .select({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      banned: user.banned,
+      banReason: user.banReason,
+      createdAt: user.createdAt,
+      taskCount: sql<number>`count(${translationTasks.id})::int`,
+      artifactCount: sql<number>`count(DISTINCT ${translationTasks.artifactId}) FILTER (WHERE ${translationTasks.artifactId} IS NOT NULL)::int`,
+      totalTokens: sql<number>`coalesce(sum(${translationTasks.tokenUsed}), 0)::int`,
+    })
+    .from(user)
+    .leftJoin(translationTasks, eq(translationTasks.userId, user.id))
+    .where(eq(user.id, id))
+    .groupBy(user.id)
+    .limit(1);
+
+  if (!row) {
+    return NextResponse.json({ message: "用户不存在" }, { status: 404 });
+  }
+
+  return NextResponse.json({
+    currentAdminId: authCheck.admin.id,
+    user: {
+      ...row,
+      role: row.role === "admin" ? "admin" : "user",
+      createdAt: row.createdAt.toISOString(),
+    },
+  });
+}
 
 export async function PATCH(
   request: Request,

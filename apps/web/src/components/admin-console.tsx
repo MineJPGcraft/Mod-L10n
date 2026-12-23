@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   Ban,
@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  FolderSearch,
   ListChecks,
   Loader2,
   Package,
@@ -19,6 +20,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  UserRound,
   Users,
   X,
   XCircle,
@@ -36,11 +38,13 @@ import {
 import { Pagination } from "./pagination";
 
 type AdminTab = "artifacts" | "tasks" | "glossary" | "users";
+type UserModalTab = "tasks" | "artifacts";
 
 const ARTIFACT_PAGE_SIZE = 20;
 const TASK_PAGE_SIZE = 20;
 const GLOSSARY_PAGE_SIZE = 30;
 const USER_PAGE_SIZE = 20;
+const MODAL_PAGE_SIZE = 10;
 
 interface OverviewData {
   artifacts: {
@@ -62,6 +66,15 @@ interface OverviewData {
   users: { total: number; admins: number; banned: number };
 }
 
+interface ArtifactCreator {
+  id: string;
+  name: string;
+  email: string;
+  role: "user" | "admin";
+  banned: boolean;
+  taskId: string;
+}
+
 interface AdminArtifactItem {
   artifactId: string;
   modId: string;
@@ -74,6 +87,7 @@ interface AdminArtifactItem {
   isPublic: boolean;
   packCached: boolean;
   downloadCount: number;
+  creator: ArtifactCreator | null;
   createdAt: string;
 }
 
@@ -91,6 +105,9 @@ interface AdminTaskItem {
   errorDetail: string | null;
   attempt: number;
   artifactId: string | null;
+  submitterId: string | null;
+  submitterName: string | null;
+  submitterEmail: string | null;
   submitter: string;
   modInfo: {
     modId: string;
@@ -118,7 +135,14 @@ interface AdminUserItem {
   banned: boolean;
   banReason: string | null;
   taskCount: number;
+  artifactCount: number;
+  totalTokens?: number;
   createdAt: string;
+}
+
+interface UserFilterRef {
+  id: string;
+  label: string;
 }
 
 const DOMAIN_LABELS: Record<GlossaryDomain, string> = {
@@ -138,6 +162,9 @@ const TABS: Array<{ id: AdminTab; label: string; icon: typeof Package }> = [
 ];
 
 export function AdminConsole() {
+  const userModalRef = useRef<HTMLDialogElement>(null);
+  const userModalTitleId = useId();
+
   const [activeTab, setActiveTab] = useState<AdminTab>("artifacts");
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
@@ -150,6 +177,7 @@ export function AdminConsole() {
   const [artifactPage, setArtifactPage] = useState(1);
   const [artifactQ, setArtifactQ] = useState("");
   const [artifactVis, setArtifactVis] = useState<"all" | "public" | "hidden">("all");
+  const [artifactUserFilter, setArtifactUserFilter] = useState<UserFilterRef | null>(null);
 
   // Tab 2: Tasks
   const [tasks, setTasks] = useState<AdminTaskItem[]>([]);
@@ -157,6 +185,7 @@ export function AdminConsole() {
   const [taskPage, setTaskPage] = useState(1);
   const [taskStatus, setTaskStatus] = useState("all");
   const [taskQ, setTaskQ] = useState("");
+  const [taskUserFilter, setTaskUserFilter] = useState<UserFilterRef | null>(null);
 
   // Tab 3: Glossary
   const [glossary, setGlossary] = useState<AdminGlossaryItem[]>([]);
@@ -178,8 +207,36 @@ export function AdminConsole() {
   const [currentAdminId, setCurrentAdminId] = useState("");
   const [userQ, setUserQ] = useState("");
 
+  // User Detail Inspection Modal
+  const [inspectedUserId, setInspectedUserId] = useState<string | null>(null);
+  const [inspectedUser, setInspectedUser] = useState<AdminUserItem | null>(null);
+  const [modalTab, setModalTab] = useState<UserModalTab>("tasks");
+  const [modalLoading, setModalLoading] = useState(false);
+  const [modalTasks, setModalTasks] = useState<AdminTaskItem[]>([]);
+  const [modalTaskTotal, setModalTaskTotal] = useState(0);
+  const [modalTaskPage, setModalTaskPage] = useState(1);
+  const [modalArtifacts, setModalArtifacts] = useState<AdminArtifactItem[]>([]);
+  const [modalArtifactTotal, setModalArtifactTotal] = useState(0);
+  const [modalArtifactPage, setModalArtifactPage] = useState(1);
+
   const flash = (kind: "ok" | "err", text: string) => {
     setNotice({ kind, text });
+  };
+
+  const switchTab = (next: AdminTab) => {
+    const prefersReduced =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (
+      !prefersReduced &&
+      typeof document !== "undefined" &&
+      "startViewTransition" in document &&
+      typeof document.startViewTransition === "function"
+    ) {
+      document.startViewTransition(() => setActiveTab(next));
+    } else {
+      setActiveTab(next);
+    }
   };
 
   const loadOverview = useCallback(async () => {
@@ -198,6 +255,9 @@ export function AdminConsole() {
         limit: String(ARTIFACT_PAGE_SIZE),
         offset: String((artifactPage - 1) * ARTIFACT_PAGE_SIZE),
       });
+      if (artifactUserFilter) {
+        qs.set("userId", artifactUserFilter.id);
+      }
       const res = await fetch(`/api/admin/artifacts?${qs}`, { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
@@ -207,7 +267,7 @@ export function AdminConsole() {
     } finally {
       setLoadingTab(false);
     }
-  }, [artifactQ, artifactVis, artifactPage]);
+  }, [artifactQ, artifactVis, artifactPage, artifactUserFilter]);
 
   const loadTasks = useCallback(async () => {
     setLoadingTab(true);
@@ -218,6 +278,9 @@ export function AdminConsole() {
         limit: String(TASK_PAGE_SIZE),
         offset: String((taskPage - 1) * TASK_PAGE_SIZE),
       });
+      if (taskUserFilter) {
+        qs.set("userId", taskUserFilter.id);
+      }
       const res = await fetch(`/api/admin/tasks?${qs}`, { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
@@ -227,7 +290,7 @@ export function AdminConsole() {
     } finally {
       setLoadingTab(false);
     }
-  }, [taskStatus, taskQ, taskPage]);
+  }, [taskStatus, taskQ, taskPage, taskUserFilter]);
 
   const loadGlossary = useCallback(async () => {
     setLoadingTab(true);
@@ -269,6 +332,90 @@ export function AdminConsole() {
     }
   }, [userQ, userPage]);
 
+  const loadInspectedUserProfile = useCallback(async (uid: string) => {
+    const res = await fetch(`/api/admin/users/${uid}`, { cache: "no-store" });
+    if (res.ok) {
+      const data = await res.json();
+      setInspectedUser(data.user ?? null);
+      if (data.currentAdminId) {
+        setCurrentAdminId(data.currentAdminId);
+      }
+    }
+  }, []);
+
+  const loadInspectedUserContent = useCallback(
+    async (uid: string, tab: UserModalTab, tPage: number, aPage: number) => {
+      setModalLoading(true);
+      try {
+        if (tab === "tasks") {
+          const qs = new URLSearchParams({
+            userId: uid,
+            limit: String(MODAL_PAGE_SIZE),
+            offset: String((tPage - 1) * MODAL_PAGE_SIZE),
+          });
+          const res = await fetch(`/api/admin/tasks?${qs}`, { cache: "no-store" });
+          if (res.ok) {
+            const data = await res.json();
+            setModalTasks(data.items ?? []);
+            setModalTaskTotal(data.total ?? 0);
+          }
+        } else {
+          const qs = new URLSearchParams({
+            userId: uid,
+            limit: String(MODAL_PAGE_SIZE),
+            offset: String((aPage - 1) * MODAL_PAGE_SIZE),
+          });
+          const res = await fetch(`/api/admin/artifacts?${qs}`, { cache: "no-store" });
+          if (res.ok) {
+            const data = await res.json();
+            setModalArtifacts(data.items ?? []);
+            setModalArtifactTotal(data.total ?? 0);
+          }
+        }
+      } finally {
+        setModalLoading(false);
+      }
+    },
+    [],
+  );
+
+  const openUserModal = (uid: string, initialTab: UserModalTab = "tasks") => {
+    setInspectedUserId(uid);
+    setInspectedUser(null);
+    setModalTab(initialTab);
+    setModalTaskPage(1);
+    setModalArtifactPage(1);
+    setModalTasks([]);
+    setModalArtifacts([]);
+    userModalRef.current?.showModal();
+  };
+
+  const closeUserModal = () => {
+    userModalRef.current?.close();
+    setInspectedUserId(null);
+  };
+
+  const refreshAllVisible = async () => {
+    const jobs: Array<Promise<unknown>> = [loadOverview()];
+    if (activeTab === "artifacts") jobs.push(loadArtifacts());
+    else if (activeTab === "tasks") jobs.push(loadTasks());
+    else if (activeTab === "glossary") jobs.push(loadGlossary());
+    else if (activeTab === "users") jobs.push(loadUsers());
+
+    if (inspectedUserId) {
+      jobs.push(loadInspectedUserProfile(inspectedUserId));
+      jobs.push(
+        loadInspectedUserContent(
+          inspectedUserId,
+          modalTab,
+          modalTaskPage,
+          modalArtifactPage,
+        ),
+      );
+    }
+    await Promise.all(jobs);
+  };
+
   useEffect(() => {
     void loadOverview();
   }, [loadOverview]);
@@ -279,6 +426,41 @@ export function AdminConsole() {
     else if (activeTab === "glossary") void loadGlossary();
     else if (activeTab === "users") void loadUsers();
   }, [activeTab, loadArtifacts, loadTasks, loadGlossary, loadUsers]);
+
+  useEffect(() => {
+    if (!inspectedUserId) return;
+    void loadInspectedUserProfile(inspectedUserId);
+  }, [inspectedUserId, loadInspectedUserProfile]);
+
+  useEffect(() => {
+    if (!inspectedUserId) return;
+    void loadInspectedUserContent(
+      inspectedUserId,
+      modalTab,
+      modalTaskPage,
+      modalArtifactPage,
+    );
+  }, [
+    inspectedUserId,
+    modalTab,
+    modalTaskPage,
+    modalArtifactPage,
+    loadInspectedUserContent,
+  ]);
+
+  const jumpToUserArtifacts = (u: { id: string; name: string; email: string }) => {
+    setArtifactUserFilter({ id: u.id, label: `${u.name} (${u.email})` });
+    setArtifactPage(1);
+    closeUserModal();
+    switchTab("artifacts");
+  };
+
+  const jumpToUserTasks = (u: { id: string; name: string; email: string }) => {
+    setTaskUserFilter({ id: u.id, label: `${u.name} (${u.email})` });
+    setTaskPage(1);
+    closeUserModal();
+    switchTab("tasks");
+  };
 
   const triggerCleanup = async () => {
     setBusyId("cleanup");
@@ -304,7 +486,7 @@ export function AdminConsole() {
       });
       if (!res.ok) throw new Error("更新可见状态失败");
       flash("ok", `已将 ${item.displayName} 设为${!item.isPublic ? "广场公开" : "隐藏下架"}`);
-      await Promise.all([loadArtifacts(), loadOverview()]);
+      await refreshAllVisible();
     } catch (err) {
       flash("err", err instanceof Error ? err.message : "操作失败");
     } finally {
@@ -323,7 +505,7 @@ export function AdminConsole() {
       const body = await res.json();
       if (!res.ok) throw new Error(body.message ?? "重打包失败");
       flash("ok", `已重新打包并刷新缓存：${body.fileName}`);
-      await loadArtifacts();
+      await refreshAllVisible();
     } catch (err) {
       flash("err", err instanceof Error ? err.message : "重打包失败");
     } finally {
@@ -340,7 +522,7 @@ export function AdminConsole() {
       const res = await fetch(`/api/admin/artifacts/${item.artifactId}`, { method: "DELETE" });
       if (!res.ok) throw new Error("删除成品失败");
       flash("ok", `已删除成品 ${item.displayName}`);
-      await Promise.all([loadArtifacts(), loadOverview()]);
+      await refreshAllVisible();
     } catch (err) {
       flash("err", err instanceof Error ? err.message : "删除失败");
     } finally {
@@ -366,7 +548,7 @@ export function AdminConsole() {
             ? "已切换高级探索模式并重新入队"
             : "已重新入队解析与翻译",
       );
-      await Promise.all([loadTasks(), loadOverview()]);
+      await refreshAllVisible();
     } catch (err) {
       flash("err", err instanceof Error ? err.message : "操作失败");
     } finally {
@@ -381,7 +563,7 @@ export function AdminConsole() {
       const res = await fetch(`/api/admin/tasks/${taskId}`, { method: "DELETE" });
       if (!res.ok) throw new Error("删除失败");
       flash("ok", "已删除任务记录");
-      await Promise.all([loadTasks(), loadOverview()]);
+      await refreshAllVisible();
     } catch (err) {
       flash("err", err instanceof Error ? err.message : "删除失败");
     } finally {
@@ -410,7 +592,7 @@ export function AdminConsole() {
       setNewTarget("");
       setNewContext("");
       flash("ok", "术语已保存至词库");
-      await Promise.all([loadGlossary(), loadOverview()]);
+      await refreshAllVisible();
     } catch (err) {
       flash("err", err instanceof Error ? err.message : "添加失败");
     } finally {
@@ -435,7 +617,7 @@ export function AdminConsole() {
       if (!res.ok) throw new Error(body.message ?? "批量导入失败");
       setBulkText("");
       flash("ok", `批量导入完成，共写入/更新 ${body.imported} 条术语`);
-      await Promise.all([loadGlossary(), loadOverview()]);
+      await refreshAllVisible();
     } catch (err) {
       flash("err", err instanceof Error ? err.message : "批量导入失败");
     } finally {
@@ -449,7 +631,7 @@ export function AdminConsole() {
       const res = await fetch(`/api/admin/glossary/${id}`, { method: "DELETE" });
       if (!res.ok) throw new Error("删除术语失败");
       flash("ok", "已删除术语");
-      await Promise.all([loadGlossary(), loadOverview()]);
+      await refreshAllVisible();
     } catch (err) {
       flash("err", err instanceof Error ? err.message : "删除失败");
     } finally {
@@ -458,7 +640,7 @@ export function AdminConsole() {
   };
 
   const updateUser = async (
-    u: AdminUserItem,
+    u: Pick<AdminUserItem, "id" | "name">,
     patch: { role?: "user" | "admin"; banned?: boolean; banReason?: string | null },
   ) => {
     setBusyId(`user:${u.id}`);
@@ -471,7 +653,7 @@ export function AdminConsole() {
       const body = await res.json();
       if (!res.ok) throw new Error(body.message ?? "更新用户状态失败");
       flash("ok", `已更新用户 ${u.name} 的权限/状态`);
-      await Promise.all([loadUsers(), loadOverview()]);
+      await refreshAllVisible();
     } catch (err) {
       flash("err", err instanceof Error ? err.message : "更新失败");
     } finally {
@@ -585,7 +767,7 @@ export function AdminConsole() {
               role="tab"
               aria-selected={selected}
               onClick={(e) => {
-                setActiveTab(id);
+                switchTab(id);
                 e.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
               }}
               className="tab-item"
@@ -600,10 +782,46 @@ export function AdminConsole() {
       {/* Tab 1: Artifacts */}
       {activeTab === "artifacts" && (
         <section
+          key="panel-artifacts"
           role="tabpanel"
           aria-labelledby="admin-tab-artifacts"
-          className="space-y-4"
+          className="tab-panel-animate space-y-4"
         >
+          {artifactUserFilter && (
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-xs sm:text-sm"
+              style={{
+                borderColor: "var(--brand)",
+                backgroundColor: "color-mix(in oklab, var(--brand) 8%, var(--surface-card))",
+              }}
+            >
+              <span className="flex items-center gap-2 font-medium">
+                <UserRound className="h-4 w-4" style={{ color: "var(--brand)" }} aria-hidden="true" />
+                <span>当前仅查看用户「{artifactUserFilter.label}」的关联成品</span>
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openUserModal(artifactUserFilter.id, "artifacts")}
+                  className="cursor-pointer text-xs font-semibold underline"
+                  style={{ color: "var(--brand)" }}
+                >
+                  打开用户管理
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setArtifactUserFilter(null);
+                    setArtifactPage(1);
+                  }}
+                  className="btn-secondary min-h-8 px-2.5 py-0.5 text-xs"
+                >
+                  清除筛选
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-col gap-3 sm:flex-row">
             <input
               type="search"
@@ -612,7 +830,7 @@ export function AdminConsole() {
                 setArtifactQ(e.target.value);
                 setArtifactPage(1);
               }}
-              placeholder="搜索模组名 / ModID / MC 版本…"
+              placeholder="搜索模组名 / ModID / MC 版本 / 提交用户…"
               aria-label="搜索成品"
               className="field-input flex-1 rounded-xl px-3.5 py-2"
             />
@@ -623,7 +841,7 @@ export function AdminConsole() {
                 setArtifactPage(1);
               }}
               aria-label="筛选可见性"
-              className="field-input rounded-xl px-3.5 py-2 sm:w-40"
+              className="field-input rounded-xl sm:w-40"
             >
               <option value="all">全部状态</option>
               <option value="public">仅公开</option>
@@ -667,6 +885,7 @@ export function AdminConsole() {
                         {item.packCached ? "ZIP已缓存" : "按需重打"}
                       </span>
                     </div>
+
                     <p className="truncate font-bold">
                       <Link
                         href={`/artifacts/${item.artifactId}`}
@@ -682,6 +901,42 @@ export function AdminConsole() {
                         {item.modId}
                       </span>
                     </p>
+
+                    {/* Clickable Submitter / Creator Link */}
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      {item.creator ? (
+                        <button
+                          type="button"
+                          onClick={() => openUserModal(item.creator!.id, "artifacts")}
+                          className="inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-lg border px-2 py-0.5 font-medium transition-colors hover:border-[var(--brand)]"
+                          style={{
+                            borderColor: "var(--border-subtle)",
+                            backgroundColor: "var(--surface-elevated)",
+                            color: "var(--text-primary)",
+                          }}
+                          title="点击查看并管理该用户的全部任务与成品"
+                        >
+                          <UserRound className="h-3.5 w-3.5" style={{ color: "var(--brand)" }} aria-hidden="true" />
+                          <span>{item.creator.name}</span>
+                          <span className="font-mono" style={{ color: "var(--text-muted)" }}>
+                            ({item.creator.email})
+                          </span>
+                          {item.creator.banned && (
+                            <span
+                              className="rounded px-1.5 py-0.2 text-[11px] font-semibold"
+                              style={{
+                                backgroundColor: "color-mix(in oklab, var(--danger) 14%, transparent)",
+                                color: "var(--danger)",
+                              }}
+                            >
+                              已封禁
+                            </span>
+                          )}
+                        </button>
+                      ) : (
+                        <span style={{ color: "var(--text-muted)" }}>提交者：匿名 / 系统</span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap gap-2">
@@ -741,10 +996,46 @@ export function AdminConsole() {
       {/* Tab 2: Tasks */}
       {activeTab === "tasks" && (
         <section
+          key="panel-tasks"
           role="tabpanel"
           aria-labelledby="admin-tab-tasks"
-          className="space-y-4"
+          className="tab-panel-animate space-y-4"
         >
+          {taskUserFilter && (
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-xs sm:text-sm"
+              style={{
+                borderColor: "var(--brand)",
+                backgroundColor: "color-mix(in oklab, var(--brand) 8%, var(--surface-card))",
+              }}
+            >
+              <span className="flex items-center gap-2 font-medium">
+                <UserRound className="h-4 w-4" style={{ color: "var(--brand)" }} aria-hidden="true" />
+                <span>当前仅查看用户「{taskUserFilter.label}」提交的任务</span>
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openUserModal(taskUserFilter.id, "tasks")}
+                  className="cursor-pointer text-xs font-semibold underline"
+                  style={{ color: "var(--brand)" }}
+                >
+                  打开用户管理
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTaskUserFilter(null);
+                    setTaskPage(1);
+                  }}
+                  className="btn-secondary min-h-8 px-2.5 py-0.5 text-xs"
+                >
+                  清除筛选
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-col gap-3 sm:flex-row">
             <input
               type="search"
@@ -753,7 +1044,7 @@ export function AdminConsole() {
                 setTaskQ(e.target.value);
                 setTaskPage(1);
               }}
-              placeholder="搜索文件名 / ModID / SHA-256…"
+              placeholder="搜索文件名 / ModID / SHA-256 / 用户名…"
               aria-label="搜索任务"
               className="field-input flex-1 rounded-xl px-3.5 py-2"
             />
@@ -765,7 +1056,7 @@ export function AdminConsole() {
                   setTaskPage(1);
                 }}
                 aria-label="筛选任务状态"
-                className="field-input flex-1 rounded-xl px-3.5 py-2 sm:w-44"
+                className="field-input flex-1 rounded-xl sm:w-44"
               >
                 <option value="all">全部状态</option>
                 {TASK_STATUSES.map((st) => (
@@ -827,7 +1118,6 @@ export function AdminConsole() {
                           模式：{t.mode} · 进度 {t.progressDone}/{t.progressTotal} ·{" "}
                           {t.tokenUsed.toLocaleString()} Tokens
                         </span>
-                        <span style={{ color: "var(--text-muted)" }}>提交者：{t.submitter}</span>
                       </div>
                       <p className="truncate font-bold">
                         <Link
@@ -840,6 +1130,25 @@ export function AdminConsole() {
                             : t.fileName}
                         </Link>
                       </p>
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        {t.submitterId ? (
+                          <button
+                            type="button"
+                            onClick={() => openUserModal(t.submitterId!, "tasks")}
+                            className="inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-lg border px-2 py-0.5 font-medium transition-colors hover:border-[var(--brand)]"
+                            style={{
+                              borderColor: "var(--border-subtle)",
+                              backgroundColor: "var(--surface-elevated)",
+                              color: "var(--text-primary)",
+                            }}
+                          >
+                            <UserRound className="h-3.5 w-3.5" style={{ color: "var(--brand)" }} aria-hidden="true" />
+                            <span>{t.submitter}</span>
+                          </button>
+                        ) : (
+                          <span style={{ color: "var(--text-muted)" }}>提交者：{t.submitter}</span>
+                        )}
+                      </div>
                       {t.errorDetail && (
                         <p className="text-xs" style={{ color: "var(--danger)" }}>
                           [{t.errorCode}] {t.errorDetail}
@@ -913,9 +1222,10 @@ export function AdminConsole() {
       {/* Tab 3: Glossary */}
       {activeTab === "glossary" && (
         <section
+          key="panel-glossary"
           role="tabpanel"
           aria-labelledby="admin-tab-glossary"
-          className="space-y-6"
+          className="tab-panel-animate space-y-6"
         >
           <div className="grid gap-4 lg:grid-cols-2">
             <form onSubmit={handleAddGlossary} className="surface-card space-y-3 rounded-2xl p-5">
@@ -948,7 +1258,7 @@ export function AdminConsole() {
                   value={newDomain}
                   onChange={(e) => setNewDomain(e.target.value as GlossaryDomain)}
                   aria-label="术语领域"
-                  className="field-input rounded-xl px-3 py-2"
+                  className="field-input w-full rounded-xl"
                 >
                   {GLOSSARY_DOMAINS.map((d) => (
                     <option key={d} value={d}>
@@ -988,7 +1298,7 @@ export function AdminConsole() {
                   value={bulkDomain}
                   onChange={(e) => setBulkDomain(e.target.value as GlossaryDomain)}
                   aria-label="批量导入领域"
-                  className="field-input min-h-9 rounded-lg px-2.5 py-1 text-xs"
+                  className="field-input min-h-9 w-40 rounded-lg text-xs"
                 >
                   {GLOSSARY_DOMAINS.map((d) => (
                     <option key={d} value={d}>
@@ -1038,7 +1348,7 @@ export function AdminConsole() {
                 setGlossaryPage(1);
               }}
               aria-label="筛选术语领域"
-              className="field-input rounded-xl px-3.5 py-2 sm:w-44"
+              className="field-input rounded-xl sm:w-44"
             >
               <option value="all">全部领域</option>
               {GLOSSARY_DOMAINS.map((d) => (
@@ -1127,9 +1437,10 @@ export function AdminConsole() {
       {/* Tab 4: Users */}
       {activeTab === "users" && (
         <section
+          key="panel-users"
           role="tabpanel"
           aria-labelledby="admin-tab-users"
-          className="space-y-4"
+          className="tab-panel-animate space-y-4"
         >
           <input
             type="search"
@@ -1186,7 +1497,7 @@ export function AdminConsole() {
                           </span>
                         )}
                         <span style={{ color: "var(--text-muted)" }}>
-                          提交任务：{u.taskCount} 次
+                          提交任务：{u.taskCount} 次 · 关联成品：{u.artifactCount ?? 0} 个
                         </span>
                       </div>
                       <p className="truncate font-bold">
@@ -1205,51 +1516,64 @@ export function AdminConsole() {
                       </p>
                     </div>
 
-                    {!isSelf && (
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          disabled={busyId === `user:${u.id}`}
-                          onClick={() =>
-                            updateUser(u, { role: u.role === "admin" ? "user" : "admin" })
-                          }
-                          className="btn-secondary min-h-9 px-3 text-xs"
-                        >
-                          {u.role === "admin" ? (
-                            <>
-                              <ShieldOff className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>取消管理员</span>
-                            </>
-                          ) : (
-                            <>
-                              <Shield className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>设为管理员</span>
-                            </>
-                          )}
-                        </button>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openUserModal(u.id, "tasks")}
+                        className="btn-secondary min-h-9 px-3 text-xs"
+                        style={{ borderColor: "var(--brand)", color: "var(--brand)" }}
+                      >
+                        <FolderSearch className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>任务与成品</span>
+                      </button>
 
-                        <button
-                          type="button"
-                          disabled={busyId === `user:${u.id}`}
-                          onClick={() => {
-                            if (u.banned) {
-                              void updateUser(u, { banned: false, banReason: null });
-                            } else {
-                              const reason = window.prompt("请输入封禁原因（可选）：", "恶意刷任务") ?? "";
-                              void updateUser(u, { banned: true, banReason: reason || null });
+                      {!isSelf && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={busyId === `user:${u.id}`}
+                            onClick={() =>
+                              updateUser(u, { role: u.role === "admin" ? "user" : "admin" })
                             }
-                          }}
-                          className="btn-secondary min-h-9 px-3 text-xs"
-                          style={{
-                            borderColor: u.banned ? "var(--success)" : "var(--danger)",
-                            color: u.banned ? "var(--success)" : "var(--danger)",
-                          }}
-                        >
-                          <Ban className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>{u.banned ? "解除封禁" : "封禁上传"}</span>
-                        </button>
-                      </div>
-                    )}
+                            className="btn-secondary min-h-9 px-3 text-xs"
+                          >
+                            {u.role === "admin" ? (
+                              <>
+                                <ShieldOff className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>取消管理员</span>
+                              </>
+                            ) : (
+                              <>
+                                <Shield className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>设为管理员</span>
+                              </>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={busyId === `user:${u.id}`}
+                            onClick={() => {
+                              if (u.banned) {
+                                void updateUser(u, { banned: false, banReason: null });
+                              } else {
+                                const reason =
+                                  window.prompt("请输入封禁原因（可选）：", "恶意刷任务") ?? "";
+                                void updateUser(u, { banned: true, banReason: reason || null });
+                              }
+                            }}
+                            className="btn-secondary min-h-9 px-3 text-xs"
+                            style={{
+                              borderColor: u.banned ? "var(--success)" : "var(--danger)",
+                              color: u.banned ? "var(--success)" : "var(--danger)",
+                            }}
+                          >
+                            <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{u.banned ? "解除封禁" : "封禁上传"}</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
                 );
               })
@@ -1265,6 +1589,384 @@ export function AdminConsole() {
           />
         </section>
       )}
+
+      {/* User Inspection & Management Modal (<dialog>) */}
+      <dialog
+        ref={userModalRef}
+        aria-labelledby={userModalTitleId}
+        onClose={() => setInspectedUserId(null)}
+        className="modal-dialog modal-dialog-wide"
+      >
+        <div className="space-y-5 p-5 sm:p-6">
+          {/* Modal Header */}
+          <div
+            className="flex items-start justify-between gap-3 border-b pb-4"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 id={userModalTitleId} className="truncate text-lg font-bold sm:text-xl">
+                  {inspectedUser ? inspectedUser.name : "加载用户信息…"}
+                </h1>
+                {inspectedUser && (
+                  <span
+                    className="rounded-md px-2 py-0.5 text-xs font-semibold"
+                    style={{
+                      backgroundColor:
+                        inspectedUser.role === "admin"
+                          ? "color-mix(in oklab, var(--brand) 12%, transparent)"
+                          : "var(--surface-elevated)",
+                      color:
+                        inspectedUser.role === "admin"
+                          ? "var(--brand)"
+                          : "var(--text-muted)",
+                    }}
+                  >
+                    {inspectedUser.role === "admin" ? "管理员" : "普通用户"}
+                  </span>
+                )}
+                {inspectedUser?.banned && (
+                  <span
+                    className="rounded-md px-2 py-0.5 text-xs font-semibold"
+                    style={{
+                      backgroundColor: "color-mix(in oklab, var(--danger) 12%, transparent)",
+                      color: "var(--danger)",
+                    }}
+                  >
+                    已封禁{inspectedUser.banReason ? `：${inspectedUser.banReason}` : ""}
+                  </span>
+                )}
+              </div>
+              {inspectedUser && (
+                <p className="text-xs sm:text-sm" style={{ color: "var(--text-muted)" }}>
+                  <span className="font-mono">{inspectedUser.email}</span> · 任务{" "}
+                  {inspectedUser.taskCount} · 成品 {inspectedUser.artifactCount} ·{" "}
+                  {(inspectedUser.totalTokens ?? 0).toLocaleString()} Tokens
+                </p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              autoFocus
+              onClick={closeUserModal}
+              aria-label="关闭用户管理窗口"
+              className="inline-flex min-h-10 min-w-10 shrink-0 cursor-pointer items-center justify-center rounded-xl border"
+              style={{
+                borderColor: "var(--border-subtle)",
+                backgroundColor: "var(--surface-elevated)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <X className="h-4.5 w-4.5" aria-hidden="true" />
+            </button>
+          </div>
+
+          {/* Quick User Moderation Bar */}
+          {inspectedUser && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => jumpToUserTasks(inspectedUser)}
+                  className="btn-secondary min-h-9 px-3 text-xs"
+                >
+                  <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>在任务调度中筛选</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => jumpToUserArtifacts(inspectedUser)}
+                  className="btn-secondary min-h-9 px-3 text-xs"
+                >
+                  <Package className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>在成品管理中筛选</span>
+                </button>
+              </div>
+
+              {inspectedUser.id !== currentAdminId && (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={busyId === `user:${inspectedUser.id}`}
+                    onClick={() =>
+                      updateUser(inspectedUser, {
+                        role: inspectedUser.role === "admin" ? "user" : "admin",
+                      })
+                    }
+                    className="btn-secondary min-h-9 px-3 text-xs"
+                  >
+                    {inspectedUser.role === "admin" ? (
+                      <>
+                        <ShieldOff className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>取消管理员</span>
+                      </>
+                    ) : (
+                      <>
+                        <Shield className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>设为管理员</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === `user:${inspectedUser.id}`}
+                    onClick={() => {
+                      if (inspectedUser.banned) {
+                        void updateUser(inspectedUser, { banned: false, banReason: null });
+                      } else {
+                        const reason =
+                          window.prompt("请输入封禁原因（可选）：", "恶意刷任务") ?? "";
+                        void updateUser(inspectedUser, {
+                          banned: true,
+                          banReason: reason || null,
+                        });
+                      }
+                    }}
+                    className="btn-secondary min-h-9 px-3 text-xs"
+                    style={{
+                      borderColor: inspectedUser.banned ? "var(--success)" : "var(--danger)",
+                      color: inspectedUser.banned ? "var(--success)" : "var(--danger)",
+                    }}
+                  >
+                    <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{inspectedUser.banned ? "解除封禁" : "封禁上传"}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Inner Sub-tabs: Tasks vs Artifacts */}
+          <div role="tablist" aria-label="用户关联内容" className="tab-strip">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={modalTab === "tasks"}
+              onClick={() => setModalTab("tasks")}
+              className="tab-item text-sm"
+            >
+              <ListChecks className="h-4 w-4" aria-hidden="true" />
+              <span>提交的任务 ({inspectedUser?.taskCount ?? modalTaskTotal})</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={modalTab === "artifacts"}
+              onClick={() => setModalTab("artifacts")}
+              className="tab-item text-sm"
+            >
+              <Package className="h-4 w-4" aria-hidden="true" />
+              <span>关联成品 ({inspectedUser?.artifactCount ?? modalArtifactTotal})</span>
+            </button>
+          </div>
+
+          {/* Modal Tab Content */}
+          {modalLoading ? (
+            <div className="py-10 text-center">
+              <Loader2 className="mx-auto h-6 w-6 animate-spin" style={{ color: "var(--brand)" }} />
+            </div>
+          ) : modalTab === "tasks" ? (
+            <div key="modal-tasks" className="tab-panel-animate space-y-3">
+              {modalTasks.length === 0 ? (
+                <p className="py-8 text-center text-sm" style={{ color: "var(--text-muted)" }}>
+                  该用户暂未提交任何任务
+                </p>
+              ) : (
+                <div className="max-h-80 space-y-2.5 overflow-y-auto pe-1" style={{ overscrollBehavior: "contain" }}>
+                  {modalTasks.map((t) => {
+                    const isActive = !TERMINAL_TASK_STATUSES.includes(t.status);
+                    const isSuccess = t.status === "completed" || t.status === "reused_artifact";
+                    const statusColor =
+                      t.status === "failed"
+                        ? "var(--danger)"
+                        : t.status === "cancelled"
+                          ? "var(--text-muted)"
+                          : isSuccess
+                            ? "var(--success)"
+                            : "var(--brand)";
+
+                    return (
+                      <div
+                        key={t.id}
+                        className="surface-elevated flex flex-col gap-2.5 rounded-xl p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span
+                              className="rounded-full px-2 py-0.5 font-semibold"
+                              style={{
+                                backgroundColor: `color-mix(in oklab, ${statusColor} 12%, transparent)`,
+                                color: statusColor,
+                              }}
+                            >
+                              {TASK_STATUS_LABELS[t.status] ?? t.status}
+                            </span>
+                            <span style={{ color: "var(--text-muted)" }}>
+                              {t.progressDone}/{t.progressTotal} · {t.tokenUsed.toLocaleString()} Tokens
+                            </span>
+                          </div>
+                          <p className="truncate text-sm font-semibold">
+                            <Link
+                              href={`/tasks/${t.id}`}
+                              onClick={closeUserModal}
+                              className="no-underline hover:underline"
+                              style={{ color: "var(--text-primary)" }}
+                            >
+                              {t.modInfo
+                                ? `${t.modInfo.displayName} v${t.modInfo.modVersion}`
+                                : t.fileName}
+                            </Link>
+                          </p>
+                        </div>
+
+                        <div className="flex shrink-0 flex-wrap gap-1.5">
+                          {t.hasTmpFile && t.status === "failed" && (
+                            <button
+                              type="button"
+                              disabled={busyId === `retry:${t.id}`}
+                              onClick={() => actOnTask(t.id, "retry")}
+                              className="btn-secondary min-h-8 px-2.5 py-1 text-xs"
+                              style={{ borderColor: "var(--brand)", color: "var(--brand)" }}
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>重试</span>
+                            </button>
+                          )}
+                          {isActive && (
+                            <button
+                              type="button"
+                              disabled={busyId === `cancel:${t.id}`}
+                              onClick={() => actOnTask(t.id, "cancel")}
+                              className="btn-secondary min-h-8 px-2.5 py-1 text-xs"
+                              style={{ borderColor: "var(--warning)", color: "var(--warning)" }}
+                            >
+                              <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>中止</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={busyId === `deltask:${t.id}`}
+                            onClick={() => deleteTask(t.id)}
+                            className="btn-secondary min-h-8 px-2.5 py-1 text-xs"
+                            style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>删除</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <Pagination
+                page={modalTaskPage}
+                pageSize={MODAL_PAGE_SIZE}
+                total={modalTaskTotal}
+                onPageChange={setModalTaskPage}
+                ariaLabel="该用户任务分页"
+              />
+            </div>
+          ) : (
+            <div key="modal-artifacts" className="tab-panel-animate space-y-3">
+              {modalArtifacts.length === 0 ? (
+                <p className="py-8 text-center text-sm" style={{ color: "var(--text-muted)" }}>
+                  该用户暂无关联的汉化成品
+                </p>
+              ) : (
+                <div className="max-h-80 space-y-2.5 overflow-y-auto pe-1" style={{ overscrollBehavior: "contain" }}>
+                  {modalArtifacts.map((item) => (
+                    <div
+                      key={item.artifactId}
+                      className="surface-elevated flex flex-col gap-2.5 rounded-xl p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span
+                            className="rounded-md px-2 py-0.5 font-semibold"
+                            style={{
+                              backgroundColor: item.isPublic
+                                ? "color-mix(in oklab, var(--success) 12%, transparent)"
+                                : "color-mix(in oklab, var(--warning) 14%, transparent)",
+                              color: item.isPublic ? "var(--success)" : "var(--warning)",
+                            }}
+                          >
+                            {item.isPublic ? "公开" : "隐藏"}
+                          </span>
+                          <span style={{ color: "var(--text-muted)" }}>
+                            {LOADER_LABELS[item.loader]} · MC {item.mcVersion} · {item.entryCount} 条
+                          </span>
+                        </div>
+                        <p className="truncate text-sm font-semibold">
+                          <Link
+                            href={`/artifacts/${item.artifactId}`}
+                            onClick={closeUserModal}
+                            className="no-underline hover:underline"
+                            style={{ color: "var(--text-primary)" }}
+                          >
+                            {item.displayName} v{item.modVersion}
+                          </Link>
+                        </p>
+                      </div>
+
+                      <div className="flex shrink-0 flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          disabled={busyId === item.artifactId}
+                          onClick={() => toggleArtifactVisibility(item)}
+                          className="btn-secondary min-h-8 px-2.5 py-1 text-xs"
+                        >
+                          {item.isPublic ? (
+                            <>
+                              <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>下架</span>
+                            </>
+                          ) : (
+                            <>
+                              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>公开</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === `rebuild:${item.artifactId}`}
+                          onClick={() => rebuildArtifactPack(item)}
+                          className="btn-secondary min-h-8 px-2.5 py-1 text-xs"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>重建</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === `del:${item.artifactId}`}
+                          onClick={() => deleteArtifact(item)}
+                          className="btn-secondary min-h-8 px-2.5 py-1 text-xs"
+                          style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>删除</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <Pagination
+                page={modalArtifactPage}
+                pageSize={MODAL_PAGE_SIZE}
+                total={modalArtifactTotal}
+                onPageChange={setModalArtifactPage}
+                ariaLabel="该用户成品分页"
+              />
+            </div>
+          )}
+        </div>
+      </dialog>
     </div>
   );
 }

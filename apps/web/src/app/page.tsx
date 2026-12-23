@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Download, Eye, Package, RotateCcw, Search, Upload } from "lucide-react";
+import { Download, ExternalLink, Eye, Package, RotateCcw, Search, Upload } from "lucide-react";
 import { LOADER_LABELS, MOD_LOADERS, plazaQuerySchema } from "@mod-l10n/shared";
 import { PackSelectButton } from "@/components/pack-select-button";
 import { Pagination } from "@/components/pagination";
@@ -36,7 +36,29 @@ export default async function PlazaHomePage({
       {/* Compact, content-first Hero */}
       <section className="surface-card rounded-2xl p-5 sm:p-8">
         <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-center">
-          <div className="max-w-2xl space-y-2">
+          <div className="max-w-2xl space-y-2.5">
+            <a
+              href="https://mcjpg.org"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold no-underline transition-colors hover:border-[var(--brand)]"
+              style={{
+                borderColor: "var(--border-subtle)",
+                backgroundColor: "var(--surface-elevated)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              <img
+                src="/logo.png"
+                alt=""
+                width={18}
+                height={18}
+                aria-hidden="true"
+                className="h-4.5 w-4.5 shrink-0 rounded object-contain"
+              />
+              <span>MCJPG 组织 · 社区公益服务</span>
+              <ExternalLink className="h-3 w-3 opacity-70" aria-hidden="true" />
+            </a>
             <h1 className="hero-title">Minecraft 模组汉化资源广场</h1>
             <p className="text-sm sm:text-base" style={{ color: "var(--text-muted)" }}>
               搜索并下载模组简体中文资源包，或上传本地{" "}

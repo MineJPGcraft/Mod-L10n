@@ -3,18 +3,24 @@ import { getEnv } from "@mod-l10n/shared";
 import { UploadWorkbench } from "@/components/upload-workbench";
 
 export const metadata: Metadata = {
-  title: "上传模组自动汉化",
+  title: "上传模组",
 };
 
 export default function UploadPage() {
   const env = getEnv();
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="mx-auto max-w-2xl space-y-6">
       <div className="space-y-2">
-        <h1 className="text-3xl font-extrabold tracking-tight">上传模组自动汉化</h1>
-        <p className="text-base" style={{ color: "var(--text-muted)" }}>
-          选择本地 Minecraft 模组 <code className="font-mono">.jar</code> 文件。系统将先在浏览器计算
-          SHA-256 查重，若已有成品可秒级下载；新模组则直传至 R2 并进入后台 AI 异步翻译队列。
+        <h1 className="page-title">上传模组</h1>
+        <p className="text-sm sm:text-base" style={{ color: "var(--text-muted)" }}>
+          选择本地{" "}
+          <code
+            className="rounded px-1.5 py-0.5 font-mono text-xs sm:text-sm"
+            style={{ backgroundColor: "var(--surface-elevated)", color: "var(--text-primary)" }}
+          >
+            .jar
+          </code>{" "}
+          模组文件，系统将自动提取语言文件并生成简体中文资源包。
         </p>
       </div>
       <UploadWorkbench maxSizeMb={env.MAX_UPLOAD_SIZE_MB} />

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AlertTriangle, ArrowLeft, CheckCircle2, Download, Package } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ChevronDown, Download, Package } from "lucide-react";
 import { LOADER_LABELS, type ModLoader } from "@mod-l10n/shared";
 import { ArtifactPreviewTable } from "@/components/artifact-preview-table";
 import { getArtifactDetail } from "@/lib/data";
@@ -15,7 +15,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { id } = await params;
   const detail = await getArtifactDetail(id).catch(() => null);
-  if (!detail) return { title: "成品详情" };
+  if (!detail) return { title: "汉化包详情" };
   return {
     title: `${detail.version.displayName} v${detail.version.modVersion} 简体中文汉化包`,
   };
@@ -35,121 +35,105 @@ export default async function ArtifactDetailPage({
   const loader = detail.version.loader as ModLoader;
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6 sm:space-y-8">
       <Link
         href="/"
-        className="inline-flex items-center gap-1.5 text-sm font-medium no-underline hover:underline"
+        className="inline-flex min-h-10 items-center gap-1.5 text-sm font-medium no-underline hover:underline"
         style={{ color: "var(--text-muted)" }}
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
         <span>返回资源广场</span>
       </Link>
 
-      <section
-        className="rounded-3xl border p-6 sm:p-8"
-        style={{
-          borderColor: "var(--border-subtle)",
-          backgroundColor: "var(--surface-card)",
-        }}
-      >
-        <div className="flex flex-wrap items-start justify-between gap-6">
-          <div className="space-y-2">
+      <section className="surface-card rounded-2xl p-5 sm:p-8">
+        <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0 space-y-2.5">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span
                 className="rounded-md px-2.5 py-0.5 font-semibold"
                 style={{
-                  backgroundColor: "color-mix(in srgb, var(--brand) 14%, transparent)",
+                  backgroundColor: "color-mix(in oklab, var(--brand) 12%, transparent)",
                   color: "var(--brand)",
                 }}
               >
                 {LOADER_LABELS[loader]}
               </span>
               <span
-                className="rounded-md border px-2.5 py-0.5"
+                className="rounded-md px-2.5 py-0.5 font-medium"
                 style={{
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-muted)",
+                  backgroundColor: "var(--surface-elevated)",
+                  color: "var(--text-secondary)",
                 }}
               >
-                Minecraft {detail.version.mcVersion}
+                MC {detail.version.mcVersion}
               </span>
-              <span
-                className="inline-flex items-center gap-1 rounded-md border px-2.5 py-0.5"
-                style={{
-                  borderColor: "var(--border-subtle)",
-                  color:
-                    detail.artifact.qualityStatus === "verified"
-                      ? "var(--brand)"
-                      : "var(--warning)",
-                }}
-              >
-                {detail.artifact.qualityStatus === "verified" ? (
-                  <>
-                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>占位符强校验通过</span>
-                  </>
-                ) : (
-                  <>
-                    <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>含少量回退提示</span>
-                  </>
-                )}
+              <span className="tabular-nums" style={{ color: "var(--text-muted)" }}>
+                {detail.artifact.entryCount.toLocaleString()} 条词条 ·{" "}
+                {detail.artifact.downloadCount.toLocaleString()} 次下载
               </span>
             </div>
 
-            <h1 className="text-3xl font-extrabold tracking-tight">
-              {detail.version.displayName} v{detail.version.modVersion}
+            <h1 className="page-title break-words">
+              {detail.version.displayName}{" "}
+              <span className="font-normal" style={{ color: "var(--text-muted)" }}>
+                v{detail.version.modVersion}
+              </span>
             </h1>
-            <p className="font-mono text-xs" style={{ color: "var(--text-muted)" }}>
-              modId: {detail.version.modId} · 词条数: {detail.artifact.entryCount} · 下载次数:{" "}
-              {detail.artifact.downloadCount}
-            </p>
+
             {detail.mod.description && (
-              <p className="max-w-2xl pt-1 text-sm" style={{ color: "var(--text-muted)" }}>
+              <p className="max-w-2xl text-sm leading-relaxed" style={{ color: "var(--text-muted)" }}>
                 {detail.mod.description}
               </p>
             )}
           </div>
 
-          <div className="flex flex-col items-start gap-2 sm:items-end">
+          <div className="flex shrink-0 flex-col items-stretch gap-2 sm:items-start lg:items-end">
             <a
               href={`/api/artifacts/${detail.artifact.id}/download`}
-              className="inline-flex min-h-12 items-center gap-2 rounded-xl px-6 text-sm font-bold no-underline shadow-sm"
-              style={{
-                backgroundColor: "var(--brand)",
-                color: "var(--brand-on)",
-              }}
+              className="btn-primary text-sm"
             >
               <Download className="h-4 w-4" aria-hidden="true" />
               <span>下载汉化资源包 (.zip)</span>
             </a>
-            <p className="flex items-center gap-1 text-xs" style={{ color: "var(--text-muted)" }}>
-              <Package className="h-3.5 w-3.5" aria-hidden="true" />
-              直接放入游戏 <code className="font-mono">resourcepacks/</code> 文件夹并在游戏中启用
+            <p
+              className="flex items-center gap-1.5 text-xs"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <Package className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                放入 <code className="font-mono">resourcepacks</code> 文件夹后在游戏内启用
+              </span>
             </p>
           </div>
         </div>
 
         {detail.artifact.qualityWarnings.length > 0 && (
-          <div
-            className="mt-5 rounded-xl border p-4 text-xs"
+          <details
+            className="disclosure-box mt-5 rounded-xl border px-4 py-2 text-xs sm:text-sm"
             style={{
-              borderColor: "var(--warning)",
-              backgroundColor: "color-mix(in srgb, var(--warning) 8%, transparent)",
+              borderColor: "color-mix(in oklab, var(--warning) 45%, var(--border-subtle))",
+              backgroundColor: "color-mix(in oklab, var(--warning) 6%, var(--surface-card))",
             }}
           >
-            <p className="font-semibold">质检提示：</p>
-            <ul className="mt-1 list-disc space-y-0.5 ps-5">
+            <summary style={{ color: "var(--warning)" }}>
+              <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>注意事项（{detail.artifact.qualityWarnings.length}）</span>
+              <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
+            </summary>
+            <ul
+              className="mt-2 list-disc space-y-1 pb-2 ps-5 text-xs"
+              style={{ color: "var(--text-secondary)" }}
+            >
               {detail.artifact.qualityWarnings.map((w, i) => (
                 <li key={i}>{w}</li>
               ))}
             </ul>
-          </div>
+          </details>
         )}
       </section>
 
-      <div className="space-y-3">
-        <h2 className="text-xl font-bold">词条中英对照预览</h2>
+      <div className="space-y-4">
+        <h2 className="text-lg font-bold sm:text-xl">词条对照预览</h2>
         <ArtifactPreviewTable artifactId={detail.artifact.id} />
       </div>
     </div>

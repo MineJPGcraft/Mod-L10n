@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { SiteHeader } from "@/components/site-header";
 import { getCurrentUserWithRole } from "@/lib/admin";
 import { isCasdoorConfigured } from "@/lib/auth";
@@ -6,11 +6,17 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "Mod-L10n · Minecraft 模组自动汉化与资源广场",
+    default: "Mod-L10n · Minecraft 模组汉化资源广场",
     template: "%s | Mod-L10n",
   },
   description:
-    "上传 Minecraft 模组 .jar 文件，自动抽取语言文件并结合 MC 标准译名词库由 AI 汉化，一键生成可直接加载的简体中文资源包，并共享至公开资源广场。",
+    "搜索并下载社区 Minecraft 模组简体中文汉化资源包，或上传 .jar 文件自动生成可直接启用的汉化包。",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
 };
 
 const COLOR_SCHEME_INIT_SCRIPT = `try{var m=document.querySelector('meta[name="color-scheme"]');if(m){m.content=localStorage.getItem("color-scheme")??"light dark";}}catch(e){}`;
@@ -46,19 +52,27 @@ export default async function RootLayout({
           }
           casdoorEnabled={casdoorEnabled}
         />
-        <main id="main-content" className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6">
+        <main
+          id="main-content"
+          className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8"
+          style={{
+            paddingInlineStart: "max(1rem, env(safe-area-inset-left, 0px))",
+            paddingInlineEnd: "max(1rem, env(safe-area-inset-right, 0px))",
+          }}
+        >
           {children}
         </main>
         <footer
-          className="mt-16 border-t py-6 text-sm"
+          className="mt-14 border-t py-6 text-xs sm:text-sm"
           style={{
             borderColor: "var(--border-subtle)",
             color: "var(--text-muted)",
+            paddingBottom: "max(1.5rem, env(safe-area-inset-bottom, 0px))",
           }}
         >
           <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-2 px-4 sm:flex-row sm:items-center sm:px-6">
-            <p>Mod-L10n · Minecraft 模组 AI 自动汉化平台（非官方社区工具，与 Mojang 无关）</p>
-            <p>参考 Minecraft 官方及社区标准译名词库 · 支持 Fabric / NeoForge / Forge</p>
+            <p>Mod-L10n · Minecraft 模组汉化资源广场</p>
+            <p>社区非官方工具，与 Mojang AB 无关</p>
           </div>
         </footer>
       </body>

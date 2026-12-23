@@ -9,12 +9,18 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const q = (searchParams.get("q") ?? "").trim();
-  const limit = Math.min(Math.max(Number(searchParams.get("limit") ?? 50), 1), 100);
+  const limit = Math.min(Math.max(Number(searchParams.get("limit") ?? 20), 1), 100);
+  const offset = Math.max(Number(searchParams.get("offset") ?? 0), 0);
 
   const db = getDb();
   const whereClause = q
     ? or(ilike(user.name, `%${q}%`), ilike(user.email, `%${q}%`))
     : undefined;
+
+  const [countRow] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(user)
+    .where(whereClause);
 
   const rows = await db
     .select({
@@ -32,9 +38,11 @@ export async function GET(request: Request) {
     .where(whereClause)
     .groupBy(user.id)
     .orderBy(desc(user.createdAt))
-    .limit(limit);
+    .limit(limit)
+    .offset(offset);
 
   return NextResponse.json({
+    total: countRow?.count ?? 0,
     currentAdminId: authCheck.admin.id,
     items: rows.map((r) => ({
       ...r,

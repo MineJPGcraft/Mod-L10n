@@ -1,16 +1,18 @@
 "use client";
 
-import { useId, useState, type ChangeEvent, type DragEvent, type FormEvent } from "react";
+import { useId, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  AlertCircle,
   CheckCircle2,
   Download,
+  Eye,
   FileArchive,
   Loader2,
-  ShieldCheck,
   Sparkles,
   UploadCloud,
+  X,
 } from "lucide-react";
 import { LOADER_LABELS, type PrepareTaskResponse } from "@mod-l10n/shared";
 
@@ -58,12 +60,12 @@ function putFileWithProgress(
           const parsed = JSON.parse(xhr.responseText) as { message?: string };
           if (parsed.message) serverMsg = `：${parsed.message}`;
         } catch {
-          // Non-JSON response (e.g. R2 XML error)
+          // Non-JSON error body
         }
-        reject(new Error(`上传失败（HTTP ${xhr.status}${serverMsg}）`));
+        reject(new Error(`上传失败（${xhr.status}${serverMsg}）`));
       }
     };
-    xhr.onerror = () => reject(new Error("网络或 CORS 错误：直传目标地址不可达"));
+    xhr.onerror = () => reject(new Error("网络连接中断，上传未能完成"));
     xhr.send(file);
   });
 }
@@ -72,6 +74,7 @@ export function UploadWorkbench({ maxSizeMb }: { maxSizeMb: number }) {
   const router = useRouter();
   const fileInputId = useId();
   const helpTextId = useId();
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -92,16 +95,23 @@ export function UploadWorkbench({ maxSizeMb }: { maxSizeMb: number }) {
     }
     const lower = file.name.toLowerCase();
     if (!lower.endsWith(".jar") && !lower.endsWith(".zip")) {
-      setErrorMessage("仅支持 Minecraft 模组 .jar 或 .zip 文件");
+      setErrorMessage("请选择 .jar 或 .zip 格式的模组文件");
       setSelectedFile(null);
       return;
     }
     if (file.size > maxSizeMb * 1024 * 1024) {
-      setErrorMessage(`文件超过大小上限（最大 ${maxSizeMb} MB）`);
+      setErrorMessage(`文件过大，单个文件不能超过 ${maxSizeMb} MB`);
       setSelectedFile(null);
       return;
     }
     setSelectedFile(file);
+  };
+
+  const clearFile = () => {
+    pickFile(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
   };
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -111,13 +121,14 @@ export function UploadWorkbench({ maxSizeMb }: { maxSizeMb: number }) {
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setDragOver(false);
+    if (isBusy) return;
     pickFile(e.dataTransfer.files?.[0] ?? null);
   };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!selectedFile) {
-      setErrorMessage("请先选择一个 .jar 模组文件");
+      setErrorMessage("请先选择一个模组文件");
       return;
     }
 
@@ -142,7 +153,7 @@ export function UploadWorkbench({ maxSizeMb }: { maxSizeMb: number }) {
 
       const prepareBody = await prepareRes.json();
       if (!prepareRes.ok) {
-        throw new Error(prepareBody.message ?? "创建翻译任务失败");
+        throw new Error(prepareBody.message ?? "创建任务失败，请稍后重试");
       }
 
       const data = prepareBody as PrepareTaskResponse;
@@ -160,25 +171,24 @@ export function UploadWorkbench({ maxSizeMb }: { maxSizeMb: number }) {
 
       setStage("uploading");
       setUploadPercent(0);
-      let uploadedViaDirectR2 = false;
+      let uploadedDirect = false;
       try {
         await putFileWithProgress(data.uploadUrl, selectedFile, setUploadPercent);
-        uploadedViaDirectR2 = true;
+        uploadedDirect = true;
       } catch {
-        // Automatic same-origin proxy fallback when R2 direct PUT fails (CORS / network / proxy)
         setStage("uploading_fallback");
         setUploadPercent(0);
         await putFileWithProgress(`/api/tasks/${data.taskId}/upload`, selectedFile, setUploadPercent);
       }
 
-      if (uploadedViaDirectR2) {
+      if (uploadedDirect) {
         setStage("confirming");
         const confirmRes = await fetch(`/api/tasks/${data.taskId}/confirm`, {
           method: "POST",
         });
         const confirmBody = await confirmRes.json();
         if (!confirmRes.ok) {
-          throw new Error(confirmBody.message ?? "确认上传并入队失败");
+          throw new Error(confirmBody.message ?? "提交任务失败，请稍后重试");
         }
       }
 
@@ -197,48 +207,46 @@ export function UploadWorkbench({ maxSizeMb }: { maxSizeMb: number }) {
     stage === "confirming";
 
   return (
-    <div className="space-y-6">
-      <form
-        onSubmit={handleSubmit}
-        className="rounded-2xl border p-6 shadow-sm sm:p-8"
-        style={{
-          borderColor: "var(--border-subtle)",
-          backgroundColor: "var(--surface-card)",
-        }}
-      >
+    <div className="space-y-5">
+      <form onSubmit={handleSubmit} className="surface-card rounded-2xl p-5 sm:p-8">
         <div
           onDragOver={(e) => {
             e.preventDefault();
-            setDragOver(true);
+            if (!isBusy) setDragOver(true);
           }}
           onDragLeave={() => setDragOver(false)}
           onDrop={handleDrop}
-          className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed p-8 text-center transition-colors sm:p-12"
+          className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed px-5 py-10 text-center transition-colors sm:px-8 sm:py-14"
           style={{
-            borderColor: dragOver ? "var(--brand)" : "var(--border-subtle)",
+            borderColor: dragOver ? "var(--brand)" : "var(--border-strong)",
             backgroundColor: dragOver
-              ? "color-mix(in srgb, var(--brand) 8%, transparent)"
+              ? "color-mix(in oklab, var(--brand) 7%, var(--surface-elevated))"
               : "var(--surface-elevated)",
           }}
         >
-          <UploadCloud
-            className="mb-4 h-12 w-12"
-            style={{ color: "var(--brand)" }}
-            aria-hidden="true"
-          />
+          <span
+            className="mb-4 inline-flex h-12 w-12 items-center justify-center rounded-2xl"
+            style={{
+              backgroundColor: "color-mix(in oklab, var(--brand) 12%, transparent)",
+              color: "var(--brand)",
+            }}
+          >
+            <UploadCloud className="h-6 w-6" aria-hidden="true" />
+          </span>
 
           <label
             htmlFor={fileInputId}
-            className="cursor-pointer text-base font-semibold underline-offset-4 hover:underline"
+            className="cursor-pointer text-base font-bold underline-offset-4 hover:underline"
             style={{ color: "var(--text-primary)" }}
           >
-            点击选择 Minecraft 模组文件，或将 .jar 拖拽至此
+            点击选择文件，或将模组拖拽到这里
           </label>
-          <p id={helpTextId} className="mt-2 text-sm" style={{ color: "var(--text-muted)" }}>
-            支持 Fabric / NeoForge / Forge / Quilt · 单个文件最大 {maxSizeMb} MB · 上传前浏览器本地计算 SHA-256 秒传查重
+          <p id={helpTextId} className="mt-1.5 text-xs sm:text-sm" style={{ color: "var(--text-muted)" }}>
+            支持 Fabric / NeoForge / Forge / Quilt（.jar），最大 {maxSizeMb} MB
           </p>
 
           <input
+            ref={fileInputRef}
             id={fileInputId}
             name="modFile"
             type="file"
@@ -246,54 +254,58 @@ export function UploadWorkbench({ maxSizeMb }: { maxSizeMb: number }) {
             aria-describedby={helpTextId}
             disabled={isBusy}
             onChange={handleFileChange}
-            className="mt-4 block max-w-full cursor-pointer text-sm file:me-3 file:rounded-lg file:border-0 file:px-4 file:py-2 file:font-semibold"
+            className="mt-5 block max-w-full cursor-pointer text-xs sm:text-sm file:me-3 file:cursor-pointer file:rounded-xl file:border file:border-[var(--border-strong)] file:bg-[var(--surface-card)] file:px-4 file:py-2 file:font-semibold file:text-[var(--text-primary)]"
             style={{ color: "var(--text-muted)" }}
           />
         </div>
 
         {selectedFile && (
-          <div
-            className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3"
-            style={{
-              borderColor: "var(--border-subtle)",
-              backgroundColor: "var(--surface-elevated)",
-            }}
-          >
-            <div className="flex items-center gap-3">
-              <FileArchive className="h-5 w-5 shrink-0" style={{ color: "var(--brand)" }} aria-hidden="true" />
-              <div>
-                <p className="font-medium" style={{ color: "var(--text-primary)" }}>
-                  {selectedFile.name}
-                </p>
+          <div className="surface-elevated mt-5 flex flex-col gap-3 rounded-xl p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-center gap-3">
+              <FileArchive
+                className="h-5 w-5 shrink-0"
+                style={{ color: "var(--brand)" }}
+                aria-hidden="true"
+              />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold">{selectedFile.name}</p>
                 <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                  {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB · 目标语言：简体中文 (zh_cn)
+                  {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB · 目标语言：简体中文
                 </p>
               </div>
+              {!isBusy && (
+                <button
+                  type="button"
+                  onClick={clearFile}
+                  aria-label="移除已选文件"
+                  className="inline-flex min-h-9 min-w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg hover:bg-[var(--surface-hover)]"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              )}
             </div>
+
             <button
               type="submit"
               disabled={isBusy}
-              className="inline-flex min-h-11 items-center gap-2 rounded-xl px-5 font-semibold transition-opacity disabled:opacity-60"
-              style={{
-                backgroundColor: "var(--brand)",
-                color: "var(--brand-on)",
-              }}
+              className="btn-primary w-full shrink-0 text-sm sm:w-auto"
             >
               {isBusy ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                   <span>
-                    {stage === "hashing" && "正在计算 SHA-256 查重…"}
-                    {stage === "preparing" && "校验配额与秒传…"}
-                    {stage === "uploading" && `正在直传 R2 (${uploadPercent}%)…`}
-                    {stage === "uploading_fallback" && `直传受限，正通过服务端中转上传 (${uploadPercent}%)…`}
-                    {stage === "confirming" && "正在派发解析任务…"}
+                    {stage === "hashing" && "正在检查文件…"}
+                    {stage === "preparing" && "正在准备任务…"}
+                    {(stage === "uploading" || stage === "uploading_fallback") &&
+                      `正在上传 (${uploadPercent}%)…`}
+                    {stage === "confirming" && "正在创建任务…"}
                   </span>
                 </>
               ) : (
                 <>
                   <Sparkles className="h-4 w-4" aria-hidden="true" />
-                  <span>开始自动汉化</span>
+                  <span>开始汉化</span>
                 </>
               )}
             </button>
@@ -302,13 +314,12 @@ export function UploadWorkbench({ maxSizeMb }: { maxSizeMb: number }) {
 
         {(stage === "uploading" || stage === "uploading_fallback") && (
           <div className="mt-4 space-y-1.5" role="status" aria-live="polite">
-            <div className="flex justify-between text-xs font-medium" style={{ color: "var(--text-muted)" }}>
-              <span>
-                {stage === "uploading"
-                  ? "通过预签名 URL 直传至对象存储"
-                  : "已自动切换至服务端同源中转上传并入队"}
-              </span>
-              <span>{uploadPercent}%</span>
+            <div
+              className="flex justify-between text-xs font-medium"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <span>正在上传模组文件</span>
+              <span className="tabular-nums">{uploadPercent}%</span>
             </div>
             <progress className="l10n-progress" value={uploadPercent} max={100} />
           </div>
@@ -317,14 +328,15 @@ export function UploadWorkbench({ maxSizeMb }: { maxSizeMb: number }) {
         {errorMessage && (
           <div
             role="alert"
-            className="mt-4 rounded-xl border px-4 py-3 text-sm font-medium"
+            className="mt-4 flex items-start gap-2.5 rounded-xl border px-4 py-3 text-sm font-medium"
             style={{
               borderColor: "var(--danger)",
               color: "var(--danger)",
-              backgroundColor: "color-mix(in srgb, var(--danger) 8%, transparent)",
+              backgroundColor: "color-mix(in oklab, var(--danger) 7%, transparent)",
             }}
           >
-            {errorMessage}
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{errorMessage}</span>
           </div>
         )}
       </form>
@@ -333,82 +345,47 @@ export function UploadWorkbench({ maxSizeMb }: { maxSizeMb: number }) {
         <section
           role="status"
           aria-live="polite"
-          className="rounded-2xl border p-6"
+          className="surface-card rounded-2xl p-5 sm:p-6"
           style={{
-            borderColor: "var(--brand)",
-            backgroundColor: "color-mix(in srgb, var(--brand) 8%, var(--surface-card))",
+            borderColor: "var(--success)",
+            backgroundColor: "color-mix(in oklab, var(--success) 6%, var(--surface-card))",
           }}
         >
-          <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="space-y-1">
-              <div className="flex items-center gap-2 font-bold" style={{ color: "var(--brand)" }}>
-                <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
-                <span>命中 SHA-256 缓存秒传！无需等待重新翻译</span>
+              <div
+                className="flex items-center gap-1.5 text-sm font-bold"
+                style={{ color: "var(--success)" }}
+              >
+                <CheckCircle2 className="h-4.5 w-4.5" aria-hidden="true" />
+                <span>已有现成汉化包，可直接下载</span>
               </div>
-              <p className="text-lg font-semibold" style={{ color: "var(--text-primary)" }}>
+              <p className="text-base font-bold">
                 {reuseHit.modName} v{reuseHit.modVersion}
               </p>
-              <p className="text-sm" style={{ color: "var(--text-muted)" }}>
-                加载器：{LOADER_LABELS[reuseHit.loader]} · Minecraft {reuseHit.mcVersion}
+              <p className="text-xs sm:text-sm" style={{ color: "var(--text-muted)" }}>
+                {LOADER_LABELS[reuseHit.loader]} · MC {reuseHit.mcVersion}
               </p>
             </div>
             <div className="flex flex-wrap gap-2.5">
               <a
                 href={reuseHit.downloadUrl}
-                className="inline-flex min-h-11 items-center gap-2 rounded-xl px-4 text-sm font-semibold no-underline"
-                style={{
-                  backgroundColor: "var(--brand)",
-                  color: "var(--brand-on)",
-                }}
+                className="btn-primary flex-1 text-sm sm:flex-none"
               >
                 <Download className="h-4 w-4" aria-hidden="true" />
-                <span>立即下载资源包 (.zip)</span>
+                <span>下载资源包</span>
               </a>
               <Link
                 href={`/artifacts/${reuseHit.artifactId}`}
-                className="inline-flex min-h-11 items-center rounded-xl border px-4 text-sm font-semibold no-underline"
-                style={{
-                  borderColor: "var(--border-subtle)",
-                  backgroundColor: "var(--surface-card)",
-                  color: "var(--text-primary)",
-                }}
+                className="btn-secondary flex-1 text-sm sm:flex-none"
               >
-                查看词条对照
+                <Eye className="h-4 w-4" aria-hidden="true" />
+                <span>预览词条</span>
               </Link>
             </div>
           </div>
         </section>
       )}
-
-      <div
-        className="grid gap-4 rounded-2xl border p-5 text-sm sm:grid-cols-3"
-        style={{
-          borderColor: "var(--border-subtle)",
-          backgroundColor: "var(--surface-card)",
-        }}
-      >
-        <div className="space-y-1">
-          <p className="flex items-center gap-1.5 font-semibold">
-            <ShieldCheck className="h-4 w-4" style={{ color: "var(--brand)" }} aria-hidden="true" />
-            两层智能去重
-          </p>
-          <p style={{ color: "var(--text-muted)" }}>
-            上传前校验文件 SHA-256 实现秒传；解包后按 Loader + ModID + 版本二次查重，拒绝浪费算力。
-          </p>
-        </div>
-        <div className="space-y-1">
-          <p className="font-semibold">占位符与标准译名守护</p>
-          <p style={{ color: "var(--text-muted)" }}>
-            内置 MC 原版/模组标准术语混合检索，逐条校验 %s、§颜色码与 JSON Key 完整无损。
-          </p>
-        </div>
-        <div className="space-y-1">
-          <p className="font-semibold">即拖即用动态资源包</p>
-          <p style={{ color: "var(--text-muted)" }}>
-            自动识别 MC 1.21.9+ / 26.x 的 min_format/max_format 与旧版 pack_format / .lang 格式。
-          </p>
-        </div>
-      </div>
     </div>
   );
 }

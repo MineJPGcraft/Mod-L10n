@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useState } from "react";
 import { Loader2, Search } from "lucide-react";
+import { Pagination } from "./pagination";
 
 interface PreviewRow {
   namespace: string;
@@ -10,23 +11,40 @@ interface PreviewRow {
   target: string;
 }
 
+const PAGE_SIZE = 50;
+
 export function ArtifactPreviewTable({ artifactId }: { artifactId: string }) {
   const captionId = useId();
   const searchInputId = useId();
 
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [page, setPage] = useState(1);
   const [rows, setRows] = useState<PreviewRow[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedQuery(query);
+      setPage(1);
+    }, 240);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  useEffect(() => {
     const controller = new AbortController();
-    const timer = setTimeout(async () => {
+    const run = async () => {
       setLoading(true);
       setError(null);
       try {
-        const qs = new URLSearchParams({ q: query, limit: "200" });
+        const offset = (page - 1) * PAGE_SIZE;
+        const qs = new URLSearchParams({
+          q: debouncedQuery,
+          limit: String(PAGE_SIZE),
+          offset: String(offset),
+        });
         const res = await fetch(`/api/artifacts/${artifactId}/preview?${qs}`, {
           signal: controller.signal,
         });
@@ -43,24 +61,22 @@ export function ArtifactPreviewTable({ artifactId }: { artifactId: string }) {
       } finally {
         setLoading(false);
       }
-    }, 220);
-
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
     };
-  }, [artifactId, query]);
+
+    void run();
+    return () => controller.abort();
+  }, [artifactId, debouncedQuery, page]);
 
   return (
     <section className="space-y-4">
       <search>
         <form
           onSubmit={(e) => e.preventDefault()}
-          className="flex flex-wrap items-center justify-between gap-3"
+          className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
         >
-          <div className="relative min-w-64 flex-1">
+          <div className="relative flex-1 sm:max-w-md">
             <label htmlFor={searchInputId} className="visually-hidden">
-              搜索词条 Key、英文原文或中文译文
+              搜索词条
             </label>
             <Search
               className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2"
@@ -73,20 +89,20 @@ export function ArtifactPreviewTable({ artifactId }: { artifactId: string }) {
               name="q"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="筛选键名、英文原文或中文译文…"
+              placeholder="搜索键名、英文原文或中文译文…"
               autoCorrect="off"
               autoCapitalize="none"
               spellCheck={false}
-              className="w-full rounded-xl border py-2 ps-10 pe-4"
-              style={{
-                borderColor: "var(--border-subtle)",
-                backgroundColor: "var(--surface-card)",
-                color: "var(--text-primary)",
-              }}
+              className="field-input w-full rounded-xl py-2 ps-10 pe-4"
             />
           </div>
-          <p className="text-sm" style={{ color: "var(--text-muted)" }} role="status" aria-live="polite">
-            {loading ? "正在加载词条…" : `共匹配 ${total} 条（当前展示前 ${rows.length} 条）`}
+          <p
+            className="text-xs sm:text-sm"
+            style={{ color: "var(--text-muted)" }}
+            role="status"
+            aria-live="polite"
+          >
+            {loading ? "正在加载…" : `共 ${total.toLocaleString()} 条词条`}
           </p>
         </form>
       </search>
@@ -95,61 +111,82 @@ export function ArtifactPreviewTable({ artifactId }: { artifactId: string }) {
         <div
           role="alert"
           className="rounded-xl border p-4 text-sm"
-          style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
+          style={{
+            borderColor: "var(--danger)",
+            color: "var(--danger)",
+            backgroundColor: "color-mix(in oklab, var(--danger) 7%, transparent)",
+          }}
         >
           {error}
         </div>
       ) : (
-        <div
-          tabIndex={0}
-          role="region"
-          aria-labelledby={captionId}
-          className="table-wrapper"
-        >
-          <table className="bilingual-table text-sm">
-            <caption id={captionId} className="visually-hidden">
-              模组翻译词条中英对照表
-            </caption>
-            <thead>
-              <tr>
-                <th scope="col" className="w-1/3">
-                  键名 (Key)
-                </th>
-                <th scope="col" className="w-1/3">
-                  英文原文 (en_us)
-                </th>
-                <th scope="col" className="w-1/3">
-                  简体中文译文 (zh_cn)
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
+        <>
+          <div
+            tabIndex={0}
+            role="region"
+            aria-labelledby={captionId}
+            className="table-wrapper"
+          >
+            <table className="bilingual-table text-sm">
+              <caption id={captionId} className="visually-hidden">
+                模组词条中英对照表
+              </caption>
+              <thead>
                 <tr>
-                  <td colSpan={3} className="py-12 text-center">
-                    <Loader2 className="mx-auto h-6 w-6 animate-spin" style={{ color: "var(--brand)" }} />
-                  </td>
+                  <th scope="col" className="w-1/3">
+                    键名
+                  </th>
+                  <th scope="col" className="w-1/3">
+                    英文原文
+                  </th>
+                  <th scope="col" className="w-1/3">
+                    简体中文译文
+                  </th>
                 </tr>
-              ) : rows.length === 0 ? (
-                <tr>
-                  <td colSpan={3} className="py-12 text-center" style={{ color: "var(--text-muted)" }}>
-                    暂无匹配的翻译词条
-                  </td>
-                </tr>
-              ) : (
-                rows.map((row) => (
-                  <tr key={`${row.namespace}:${row.key}`}>
-                    <th scope="row">{row.key}</th>
-                    <td lang="en" style={{ color: "var(--text-muted)" }}>
-                      {row.source || "—"}
+              </thead>
+              <tbody>
+                {loading ? (
+                  <tr>
+                    <td colSpan={3} className="py-12 text-center">
+                      <Loader2
+                        className="mx-auto h-6 w-6 animate-spin"
+                        style={{ color: "var(--brand)" }}
+                      />
                     </td>
-                    <td className="font-medium">{row.target}</td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                ) : rows.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={3}
+                      className="py-12 text-center"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      暂无匹配的词条
+                    </td>
+                  </tr>
+                ) : (
+                  rows.map((row) => (
+                    <tr key={`${row.namespace}:${row.key}`}>
+                      <th scope="row">{row.key}</th>
+                      <td lang="en" style={{ color: "var(--text-muted)" }}>
+                        {row.source || "—"}
+                      </td>
+                      <td className="font-medium">{row.target}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <Pagination
+            page={page}
+            pageSize={PAGE_SIZE}
+            total={total}
+            onPageChange={setPage}
+            ariaLabel="词条列表分页"
+          />
+        </>
       )}
     </section>
   );

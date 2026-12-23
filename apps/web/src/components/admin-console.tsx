@@ -20,6 +20,7 @@ import {
   Trash2,
   Upload,
   Users,
+  X,
   XCircle,
 } from "lucide-react";
 import {
@@ -31,8 +32,14 @@ import {
   type ModLoader,
   type TaskStatus,
 } from "@mod-l10n/shared";
+import { Pagination } from "./pagination";
 
 type AdminTab = "artifacts" | "tasks" | "glossary" | "users";
+
+const ARTIFACT_PAGE_SIZE = 20;
+const TASK_PAGE_SIZE = 20;
+const GLOSSARY_PAGE_SIZE = 30;
+const USER_PAGE_SIZE = 20;
 
 interface OverviewData {
   artifacts: {
@@ -122,22 +129,38 @@ const DOMAIN_LABELS: Record<GlossaryDomain, string> = {
   biome: "群系与维度",
 };
 
+const TABS: Array<{ id: AdminTab; label: string; icon: typeof Package }> = [
+  { id: "artifacts", label: "成品管理", icon: Package },
+  { id: "tasks", label: "任务调度", icon: ListChecks },
+  { id: "glossary", label: "标准译名库", icon: BookOpen },
+  { id: "users", label: "用户权限", icon: Users },
+];
+
 export function AdminConsole() {
   const [activeTab, setActiveTab] = useState<AdminTab>("artifacts");
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [loadingTab, setLoadingTab] = useState(false);
 
-  // Tab states
+  // Tab 1: Artifacts
   const [artifacts, setArtifacts] = useState<AdminArtifactItem[]>([]);
+  const [artifactTotal, setArtifactTotal] = useState(0);
+  const [artifactPage, setArtifactPage] = useState(1);
   const [artifactQ, setArtifactQ] = useState("");
   const [artifactVis, setArtifactVis] = useState<"all" | "public" | "hidden">("all");
 
+  // Tab 2: Tasks
   const [tasks, setTasks] = useState<AdminTaskItem[]>([]);
+  const [taskTotal, setTaskTotal] = useState(0);
+  const [taskPage, setTaskPage] = useState(1);
   const [taskStatus, setTaskStatus] = useState("all");
   const [taskQ, setTaskQ] = useState("");
 
+  // Tab 3: Glossary
   const [glossary, setGlossary] = useState<AdminGlossaryItem[]>([]);
+  const [glossaryTotal, setGlossaryTotal] = useState(0);
+  const [glossaryPage, setGlossaryPage] = useState(1);
   const [glossaryQ, setGlossaryQ] = useState("");
   const [glossaryDomain, setGlossaryDomain] = useState("all");
   const [newSource, setNewSource] = useState("");
@@ -147,11 +170,12 @@ export function AdminConsole() {
   const [bulkText, setBulkText] = useState("");
   const [bulkDomain, setBulkDomain] = useState<GlossaryDomain>("mod_common");
 
+  // Tab 4: Users
   const [users, setUsers] = useState<AdminUserItem[]>([]);
+  const [userTotal, setUserTotal] = useState(0);
+  const [userPage, setUserPage] = useState(1);
   const [currentAdminId, setCurrentAdminId] = useState("");
   const [userQ, setUserQ] = useState("");
-
-  const [loadingTab, setLoadingTab] = useState(false);
 
   const flash = (kind: "ok" | "err", text: string) => {
     setNotice({ kind, text });
@@ -167,59 +191,82 @@ export function AdminConsole() {
   const loadArtifacts = useCallback(async () => {
     setLoadingTab(true);
     try {
-      const qs = new URLSearchParams({ q: artifactQ, visibility: artifactVis });
+      const qs = new URLSearchParams({
+        q: artifactQ,
+        visibility: artifactVis,
+        limit: String(ARTIFACT_PAGE_SIZE),
+        offset: String((artifactPage - 1) * ARTIFACT_PAGE_SIZE),
+      });
       const res = await fetch(`/api/admin/artifacts?${qs}`, { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
         setArtifacts(data.items ?? []);
+        setArtifactTotal(data.total ?? 0);
       }
     } finally {
       setLoadingTab(false);
     }
-  }, [artifactQ, artifactVis]);
+  }, [artifactQ, artifactVis, artifactPage]);
 
   const loadTasks = useCallback(async () => {
     setLoadingTab(true);
     try {
-      const qs = new URLSearchParams({ status: taskStatus, q: taskQ });
+      const qs = new URLSearchParams({
+        status: taskStatus,
+        q: taskQ,
+        limit: String(TASK_PAGE_SIZE),
+        offset: String((taskPage - 1) * TASK_PAGE_SIZE),
+      });
       const res = await fetch(`/api/admin/tasks?${qs}`, { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
         setTasks(data.items ?? []);
+        setTaskTotal(data.total ?? 0);
       }
     } finally {
       setLoadingTab(false);
     }
-  }, [taskStatus, taskQ]);
+  }, [taskStatus, taskQ, taskPage]);
 
   const loadGlossary = useCallback(async () => {
     setLoadingTab(true);
     try {
-      const qs = new URLSearchParams({ q: glossaryQ, domain: glossaryDomain });
+      const qs = new URLSearchParams({
+        q: glossaryQ,
+        domain: glossaryDomain,
+        limit: String(GLOSSARY_PAGE_SIZE),
+        offset: String((glossaryPage - 1) * GLOSSARY_PAGE_SIZE),
+      });
       const res = await fetch(`/api/admin/glossary?${qs}`, { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
         setGlossary(data.items ?? []);
+        setGlossaryTotal(data.total ?? 0);
       }
     } finally {
       setLoadingTab(false);
     }
-  }, [glossaryQ, glossaryDomain]);
+  }, [glossaryQ, glossaryDomain, glossaryPage]);
 
   const loadUsers = useCallback(async () => {
     setLoadingTab(true);
     try {
-      const qs = new URLSearchParams({ q: userQ });
+      const qs = new URLSearchParams({
+        q: userQ,
+        limit: String(USER_PAGE_SIZE),
+        offset: String((userPage - 1) * USER_PAGE_SIZE),
+      });
       const res = await fetch(`/api/admin/users?${qs}`, { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
         setUsers(data.items ?? []);
+        setUserTotal(data.total ?? 0);
         setCurrentAdminId(data.currentAdminId ?? "");
       }
     } finally {
       setLoadingTab(false);
     }
-  }, [userQ]);
+  }, [userQ, userPage]);
 
   useEffect(() => {
     void loadOverview();
@@ -274,7 +321,7 @@ export function AdminConsole() {
       });
       const body = await res.json();
       if (!res.ok) throw new Error(body.message ?? "重打包失败");
-      flash("ok", `已重新打包并刷新 R2 缓存：${body.fileName}`);
+      flash("ok", `已重新打包并刷新缓存：${body.fileName}`);
       await loadArtifacts();
     } catch (err) {
       flash("err", err instanceof Error ? err.message : "重打包失败");
@@ -284,7 +331,7 @@ export function AdminConsole() {
   };
 
   const deleteArtifact = async (item: AdminArtifactItem) => {
-    if (!window.confirm(`确定彻底删除 ${item.displayName} v${item.modVersion} 的翻译成品与 R2 文件吗？`)) {
+    if (!window.confirm(`确定彻底删除 ${item.displayName} v${item.modVersion} 的翻译成品与存储文件吗？`)) {
       return;
     }
     setBusyId(`del:${item.artifactId}`);
@@ -313,9 +360,9 @@ export function AdminConsole() {
       flash(
         "ok",
         action === "cancel"
-          ? "已强制终止任务并释放并发锁"
+          ? "已强制终止任务并释放锁"
           : action === "retry_agent"
-            ? "已切换高级 Agent 探索模式并重新入队"
+            ? "已切换高级探索模式并重新入队"
             : "已重新入队解析与翻译",
       );
       await Promise.all([loadTasks(), loadOverview()]);
@@ -361,7 +408,7 @@ export function AdminConsole() {
       setNewSource("");
       setNewTarget("");
       setNewContext("");
-      flash("ok", "术语已保存至 MC 标准词库");
+      flash("ok", "术语已保存至词库");
       await Promise.all([loadGlossary(), loadOverview()]);
     } catch (err) {
       flash("err", err instanceof Error ? err.message : "添加失败");
@@ -386,7 +433,7 @@ export function AdminConsole() {
       const body = await res.json();
       if (!res.ok) throw new Error(body.message ?? "批量导入失败");
       setBulkText("");
-      flash("ok", `批量导入完成，共写入/更新 ${body.imported} 条标准术语`);
+      flash("ok", `批量导入完成，共写入/更新 ${body.imported} 条术语`);
       await Promise.all([loadGlossary(), loadOverview()]);
     } catch (err) {
       flash("err", err instanceof Error ? err.message : "批量导入失败");
@@ -434,81 +481,59 @@ export function AdminConsole() {
   return (
     <div className="space-y-6">
       {/* KPI Overview */}
-      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div
-          className="rounded-2xl border p-4"
-          style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--surface-card)" }}
-        >
+      <section className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <div className="surface-card rounded-2xl p-4">
           <p className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>
-            广场成品（公开 / 隐藏）
+            广场成品
           </p>
-          <p className="mt-1 text-2xl font-bold">
+          <p className="mt-1 text-xl font-bold tabular-nums sm:text-2xl">
             {overview?.artifacts.total ?? "—"}
-            <span className="ms-2 text-xs font-normal" style={{ color: "var(--text-muted)" }}>
-              ({overview?.artifacts.publicCount ?? 0} 公开 / {overview?.artifacts.hiddenCount ?? 0} 隐藏)
-            </span>
           </p>
           <p className="mt-1 text-xs" style={{ color: "var(--text-muted)" }}>
-            累计下载 {overview?.artifacts.totalDownloads.toLocaleString() ?? 0} 次
+            {overview?.artifacts.publicCount ?? 0} 公开 · {overview?.artifacts.hiddenCount ?? 0} 隐藏
           </p>
         </div>
 
-        <div
-          className="rounded-2xl border p-4"
-          style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--surface-card)" }}
-        >
+        <div className="surface-card rounded-2xl p-4">
           <p className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>
-            翻译任务（活跃 / 失败）
+            翻译任务
           </p>
-          <p className="mt-1 text-2xl font-bold">
+          <p className="mt-1 text-xl font-bold tabular-nums sm:text-2xl">
             {overview?.tasks.total ?? "—"}
-            <span className="ms-2 text-xs font-normal" style={{ color: "var(--text-muted)" }}>
-              ({overview?.tasks.active ?? 0} 进行中 / {overview?.tasks.failed ?? 0} 失败)
-            </span>
           </p>
           <p className="mt-1 text-xs" style={{ color: "var(--text-muted)" }}>
-            累计消耗 {overview?.tasks.totalTokens.toLocaleString() ?? 0} Tokens
+            {overview?.tasks.active ?? 0} 进行中 · {overview?.tasks.failed ?? 0} 失败
           </p>
         </div>
 
-        <div
-          className="rounded-2xl border p-4"
-          style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--surface-card)" }}
-        >
+        <div className="surface-card rounded-2xl p-4">
           <p className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>
-            MC 标准译名库 / 用户
+            词库 / 用户
           </p>
-          <p className="mt-1 text-2xl font-bold">
+          <p className="mt-1 text-xl font-bold tabular-nums sm:text-2xl">
             {overview?.glossary.total.toLocaleString() ?? "—"}
-            <span className="ms-2 text-xs font-normal" style={{ color: "var(--text-muted)" }}>
-              条术语 · {overview?.users.total ?? 0} 用户
-            </span>
           </p>
           <p className="mt-1 text-xs" style={{ color: "var(--text-muted)" }}>
-            管理员 {overview?.users.admins ?? 0} · 封禁 {overview?.users.banned ?? 0}
+            {overview?.users.total ?? 0} 用户 · {overview?.tasks.totalTokens.toLocaleString() ?? 0} Tokens
           </p>
         </div>
 
-        <div
-          className="flex flex-col justify-between rounded-2xl border p-4"
-          style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--surface-card)" }}
-        >
+        <div className="surface-card flex flex-col justify-between rounded-2xl p-4">
           <p className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>
-            系统运维快捷操作
+            存储运维
           </p>
           <button
             type="button"
             disabled={busyId === "cleanup"}
             onClick={triggerCleanup}
-            className="mt-2 inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl px-3.5 text-sm font-semibold disabled:opacity-60"
-            style={{ backgroundColor: "var(--brand)", color: "var(--brand-on)" }}
+            className="btn-primary mt-2 w-full text-xs sm:text-sm"
           >
             {busyId === "cleanup" ? (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
             ) : (
               <RefreshCw className="h-4 w-4" aria-hidden="true" />
             )}
-            <span>立即触发清理巡检</span>
+            <span>触发清理巡检</span>
           </button>
         </div>
       </section>
@@ -520,61 +545,49 @@ export function AdminConsole() {
           aria-live="polite"
           className="flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm font-medium"
           style={{
-            borderColor: notice.kind === "err" ? "var(--danger)" : "var(--brand)",
-            color: notice.kind === "err" ? "var(--danger)" : "var(--brand)",
+            borderColor: notice.kind === "err" ? "var(--danger)" : "var(--success)",
+            color: notice.kind === "err" ? "var(--danger)" : "var(--success)",
             backgroundColor:
               notice.kind === "err"
-                ? "color-mix(in srgb, var(--danger) 8%, transparent)"
-                : "color-mix(in srgb, var(--brand) 8%, transparent)",
+                ? "color-mix(in oklab, var(--danger) 8%, transparent)"
+                : "color-mix(in oklab, var(--success) 8%, transparent)",
           }}
         >
           <span className="flex items-center gap-2">
             {notice.kind === "ok" ? (
-              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+              <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
             ) : (
-              <XCircle className="h-4 w-4" aria-hidden="true" />
+              <XCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
             )}
-            {notice.text}
+            <span>{notice.text}</span>
           </span>
           <button
             type="button"
             onClick={() => setNotice(null)}
-            className="text-xs underline"
+            aria-label="关闭提示"
+            className="inline-flex min-h-8 min-w-8 cursor-pointer items-center justify-center rounded-lg"
           >
-            关闭
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       )}
 
-      {/* Tab Bar */}
-      <div
-        role="tablist"
-        aria-label="管理模块切换"
-        className="flex flex-wrap gap-2 border-b pb-3"
-        style={{ borderColor: "var(--border-subtle)" }}
-      >
-        {(
-          [
-            { id: "artifacts", label: "成品广场管理", icon: Package },
-            { id: "tasks", label: "翻译任务调度", icon: ListChecks },
-            { id: "glossary", label: "MC 标准译名库", icon: BookOpen },
-            { id: "users", label: "用户与权限", icon: Users },
-          ] as const
-        ).map(({ id, label, icon: Icon }) => {
+      {/* Single-Row Scrollable Tablist */}
+      <div role="tablist" aria-label="管理模块切换" className="tab-strip">
+        {TABS.map(({ id, label, icon: Icon }) => {
           const selected = activeTab === id;
           return (
             <button
               key={id}
+              id={`admin-tab-${id}`}
               type="button"
               role="tab"
               aria-selected={selected}
-              onClick={() => setActiveTab(id)}
-              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border px-4 text-sm font-semibold transition-colors"
-              style={{
-                borderColor: selected ? "var(--brand)" : "var(--border-subtle)",
-                backgroundColor: selected ? "var(--brand)" : "var(--surface-card)",
-                color: selected ? "var(--brand-on)" : "var(--text-primary)",
+              onClick={(e) => {
+                setActiveTab(id);
+                e.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
               }}
+              className="tab-item"
             >
               <Icon className="h-4 w-4" aria-hidden="true" />
               <span>{label}</span>
@@ -583,31 +596,33 @@ export function AdminConsole() {
         })}
       </div>
 
-      {/* Tab 1: Artifacts Moderation */}
+      {/* Tab 1: Artifacts */}
       {activeTab === "artifacts" && (
-        <section role="tabpanel" className="space-y-4">
-          <div className="flex flex-wrap gap-3">
+        <section
+          role="tabpanel"
+          aria-labelledby="admin-tab-artifacts"
+          className="space-y-4"
+        >
+          <div className="flex flex-col gap-3 sm:flex-row">
             <input
               type="search"
               value={artifactQ}
-              onChange={(e) => setArtifactQ(e.target.value)}
+              onChange={(e) => {
+                setArtifactQ(e.target.value);
+                setArtifactPage(1);
+              }}
               placeholder="搜索模组名 / ModID / MC 版本…"
               aria-label="搜索成品"
-              className="min-w-60 flex-1 rounded-xl border px-3.5 py-2"
-              style={{
-                borderColor: "var(--border-subtle)",
-                backgroundColor: "var(--surface-card)",
-              }}
+              className="field-input flex-1 rounded-xl px-3.5 py-2"
             />
             <select
               value={artifactVis}
-              onChange={(e) => setArtifactVis(e.target.value as "all" | "public" | "hidden")}
-              aria-label="筛选可见性"
-              className="rounded-xl border px-3.5 py-2"
-              style={{
-                borderColor: "var(--border-subtle)",
-                backgroundColor: "var(--surface-card)",
+              onChange={(e) => {
+                setArtifactVis(e.target.value as "all" | "public" | "hidden");
+                setArtifactPage(1);
               }}
+              aria-label="筛选可见性"
+              className="field-input rounded-xl px-3.5 py-2 sm:w-40"
             >
               <option value="all">全部状态</option>
               <option value="public">仅公开</option>
@@ -615,47 +630,43 @@ export function AdminConsole() {
             </select>
           </div>
 
-          <div className="space-y-2.5">
+          <div className="space-y-3">
             {loadingTab ? (
-              <div className="py-10 text-center">
+              <div className="py-12 text-center">
                 <Loader2 className="mx-auto h-6 w-6 animate-spin" style={{ color: "var(--brand)" }} />
               </div>
             ) : artifacts.length === 0 ? (
-              <p className="py-10 text-center text-sm" style={{ color: "var(--text-muted)" }}>
+              <p className="surface-card rounded-2xl py-12 text-center text-sm" style={{ color: "var(--text-muted)" }}>
                 暂无成品记录
               </p>
             ) : (
               artifacts.map((item) => (
                 <div
                   key={item.artifactId}
-                  className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border p-4"
-                  style={{
-                    borderColor: "var(--border-subtle)",
-                    backgroundColor: "var(--surface-card)",
-                  }}
+                  className="surface-card flex flex-col gap-4 rounded-2xl p-4 sm:flex-row sm:items-center sm:justify-between"
                 >
-                  <div className="space-y-1">
+                  <div className="min-w-0 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       <span
                         className="rounded-md px-2 py-0.5 font-semibold"
                         style={{
                           backgroundColor: item.isPublic
-                            ? "color-mix(in srgb, var(--brand) 14%, transparent)"
-                            : "color-mix(in srgb, var(--warning) 18%, transparent)",
-                          color: item.isPublic ? "var(--brand)" : "var(--warning)",
+                            ? "color-mix(in oklab, var(--success) 12%, transparent)"
+                            : "color-mix(in oklab, var(--warning) 14%, transparent)",
+                          color: item.isPublic ? "var(--success)" : "var(--warning)",
                         }}
                       >
                         {item.isPublic ? "广场公开" : "已隐藏"}
                       </span>
-                      <span>{LOADER_LABELS[item.loader]}</span>
-                      <span>MC {item.mcVersion}</span>
-                      <span>{item.entryCount} 词条</span>
-                      <span>{item.downloadCount} 下载</span>
+                      <span style={{ color: "var(--text-secondary)" }}>
+                        {LOADER_LABELS[item.loader]} · MC {item.mcVersion}
+                      </span>
                       <span style={{ color: "var(--text-muted)" }}>
-                        {item.packCached ? "ZIP已缓存" : "ZIP待按需重打"}
+                        {item.entryCount} 条 · {item.downloadCount} 下载 ·{" "}
+                        {item.packCached ? "ZIP已缓存" : "按需重打"}
                       </span>
                     </div>
-                    <p className="font-bold">
+                    <p className="truncate font-bold">
                       <Link
                         href={`/artifacts/${item.artifactId}`}
                         className="no-underline hover:underline"
@@ -663,8 +674,11 @@ export function AdminConsole() {
                       >
                         {item.displayName} v{item.modVersion}
                       </Link>
-                      <span className="ms-2 font-mono text-xs font-normal" style={{ color: "var(--text-muted)" }}>
-                        ({item.modId})
+                      <span
+                        className="ms-2 font-mono text-xs font-normal"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {item.modId}
                       </span>
                     </p>
                   </div>
@@ -674,18 +688,17 @@ export function AdminConsole() {
                       type="button"
                       disabled={busyId === item.artifactId}
                       onClick={() => toggleArtifactVisibility(item)}
-                      className="inline-flex min-h-9 items-center gap-1 rounded-lg border px-3 text-xs font-semibold"
-                      style={{ borderColor: "var(--border-subtle)" }}
+                      className="btn-secondary min-h-9 px-3 text-xs"
                     >
                       {item.isPublic ? (
                         <>
                           <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>下架隐藏</span>
+                          <span>下架</span>
                         </>
                       ) : (
                         <>
                           <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>恢复公开</span>
+                          <span>公开</span>
                         </>
                       )}
                     </button>
@@ -693,8 +706,7 @@ export function AdminConsole() {
                       type="button"
                       disabled={busyId === `rebuild:${item.artifactId}`}
                       onClick={() => rebuildArtifactPack(item)}
-                      className="inline-flex min-h-9 items-center gap-1 rounded-lg border px-3 text-xs font-semibold"
-                      style={{ borderColor: "var(--border-subtle)" }}
+                      className="btn-secondary min-h-9 px-3 text-xs"
                     >
                       <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>重建 ZIP</span>
@@ -703,7 +715,7 @@ export function AdminConsole() {
                       type="button"
                       disabled={busyId === `del:${item.artifactId}`}
                       onClick={() => deleteArtifact(item)}
-                      className="inline-flex min-h-9 items-center gap-1 rounded-lg border px-3 text-xs font-semibold"
+                      className="btn-secondary min-h-9 px-3 text-xs"
                       style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -714,94 +726,107 @@ export function AdminConsole() {
               ))
             )}
           </div>
+
+          <Pagination
+            page={artifactPage}
+            pageSize={ARTIFACT_PAGE_SIZE}
+            total={artifactTotal}
+            onPageChange={setArtifactPage}
+            ariaLabel="成品列表分页"
+          />
         </section>
       )}
 
-      {/* Tab 2: Tasks Ops */}
+      {/* Tab 2: Tasks */}
       {activeTab === "tasks" && (
-        <section role="tabpanel" className="space-y-4">
-          <div className="flex flex-wrap gap-3">
+        <section
+          role="tabpanel"
+          aria-labelledby="admin-tab-tasks"
+          className="space-y-4"
+        >
+          <div className="flex flex-col gap-3 sm:flex-row">
             <input
               type="search"
               value={taskQ}
-              onChange={(e) => setTaskQ(e.target.value)}
+              onChange={(e) => {
+                setTaskQ(e.target.value);
+                setTaskPage(1);
+              }}
               placeholder="搜索文件名 / ModID / SHA-256…"
               aria-label="搜索任务"
-              className="min-w-60 flex-1 rounded-xl border px-3.5 py-2"
-              style={{
-                borderColor: "var(--border-subtle)",
-                backgroundColor: "var(--surface-card)",
-              }}
+              className="field-input flex-1 rounded-xl px-3.5 py-2"
             />
-            <select
-              value={taskStatus}
-              onChange={(e) => setTaskStatus(e.target.value)}
-              aria-label="筛选任务状态"
-              className="rounded-xl border px-3.5 py-2"
-              style={{
-                borderColor: "var(--border-subtle)",
-                backgroundColor: "var(--surface-card)",
-              }}
-            >
-              <option value="all">全部状态</option>
-              {TASK_STATUSES.map((st) => (
-                <option key={st} value={st}>
-                  {TASK_STATUS_LABELS[st]}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={() => void loadTasks()}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border px-4 text-sm font-semibold"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-              <RefreshCw className="h-4 w-4" aria-hidden="true" />
-              <span>刷新</span>
-            </button>
+            <div className="flex gap-2">
+              <select
+                value={taskStatus}
+                onChange={(e) => {
+                  setTaskStatus(e.target.value);
+                  setTaskPage(1);
+                }}
+                aria-label="筛选任务状态"
+                className="field-input flex-1 rounded-xl px-3.5 py-2 sm:w-44"
+              >
+                <option value="all">全部状态</option>
+                {TASK_STATUSES.map((st) => (
+                  <option key={st} value={st}>
+                    {TASK_STATUS_LABELS[st]}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => void loadTasks()}
+                className="btn-secondary px-3.5 text-sm"
+              >
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                <span>刷新</span>
+              </button>
+            </div>
           </div>
 
-          <div className="space-y-2.5">
+          <div className="space-y-3">
             {loadingTab ? (
-              <div className="py-10 text-center">
+              <div className="py-12 text-center">
                 <Loader2 className="mx-auto h-6 w-6 animate-spin" style={{ color: "var(--brand)" }} />
               </div>
             ) : tasks.length === 0 ? (
-              <p className="py-10 text-center text-sm" style={{ color: "var(--text-muted)" }}>
+              <p className="surface-card rounded-2xl py-12 text-center text-sm" style={{ color: "var(--text-muted)" }}>
                 暂无任务记录
               </p>
             ) : (
               tasks.map((t) => {
                 const isActive = !["completed", "reused_artifact", "failed"].includes(t.status);
+                const isSuccess = t.status === "completed" || t.status === "reused_artifact";
+                const statusColor =
+                  t.status === "failed"
+                    ? "var(--danger)"
+                    : isSuccess
+                      ? "var(--success)"
+                      : "var(--brand)";
+
                 return (
                   <div
                     key={t.id}
-                    className="flex flex-wrap items-start justify-between gap-4 rounded-2xl border p-4"
-                    style={{
-                      borderColor: "var(--border-subtle)",
-                      backgroundColor: "var(--surface-card)",
-                    }}
+                    className="surface-card flex flex-col gap-4 rounded-2xl p-4 sm:flex-row sm:items-start sm:justify-between"
                   >
-                    <div className="space-y-1">
+                    <div className="min-w-0 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2 text-xs">
                         <span
                           className="rounded-full px-2.5 py-0.5 font-semibold"
                           style={{
-                            backgroundColor:
-                              t.status === "failed"
-                                ? "color-mix(in srgb, var(--danger) 14%, transparent)"
-                                : "color-mix(in srgb, var(--brand) 14%, transparent)",
-                            color: t.status === "failed" ? "var(--danger)" : "var(--brand)",
+                            backgroundColor: `color-mix(in oklab, ${statusColor} 12%, transparent)`,
+                            color: statusColor,
                           }}
                         >
                           {TASK_STATUS_LABELS[t.status] ?? t.status}
                         </span>
-                        <span>模式：{t.mode}</span>
-                        <span>进度：{t.progressDone}/{t.progressTotal}</span>
-                        <span>Tokens：{t.tokenUsed.toLocaleString()}</span>
-                        <span>提交者：{t.submitter}</span>
+                        <span style={{ color: "var(--text-muted)" }}>
+                          模式：{t.mode} · 进度 {t.progressDone}/{t.progressTotal} ·{" "}
+                          {t.tokenUsed.toLocaleString()} Tokens
+                        </span>
+                        <span style={{ color: "var(--text-muted)" }}>提交者：{t.submitter}</span>
                       </div>
-                      <p className="font-bold">
+                      <p className="truncate font-bold">
                         <Link
                           href={`/tasks/${t.id}`}
                           className="no-underline hover:underline"
@@ -826,7 +851,7 @@ export function AdminConsole() {
                             type="button"
                             disabled={busyId === `retry:${t.id}`}
                             onClick={() => actOnTask(t.id, "retry")}
-                            className="inline-flex min-h-9 items-center gap-1 rounded-lg border px-3 text-xs font-semibold"
+                            className="btn-secondary min-h-9 px-3 text-xs"
                             style={{ borderColor: "var(--brand)", color: "var(--brand)" }}
                           >
                             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -836,11 +861,10 @@ export function AdminConsole() {
                             type="button"
                             disabled={busyId === `retry_agent:${t.id}`}
                             onClick={() => actOnTask(t.id, "retry_agent")}
-                            className="inline-flex min-h-9 items-center gap-1 rounded-lg border px-3 text-xs font-semibold"
-                            style={{ borderColor: "var(--border-subtle)" }}
+                            className="btn-secondary min-h-9 px-3 text-xs"
                           >
                             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>高级探索重试</span>
+                            <span>探索重试</span>
                           </button>
                         </>
                       )}
@@ -849,18 +873,18 @@ export function AdminConsole() {
                           type="button"
                           disabled={busyId === `cancel:${t.id}`}
                           onClick={() => actOnTask(t.id, "cancel")}
-                          className="inline-flex min-h-9 items-center gap-1 rounded-lg border px-3 text-xs font-semibold"
+                          className="btn-secondary min-h-9 px-3 text-xs"
                           style={{ borderColor: "var(--warning)", color: "var(--warning)" }}
                         >
                           <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>强制中止</span>
+                          <span>中止</span>
                         </button>
                       )}
                       <button
                         type="button"
                         disabled={busyId === `deltask:${t.id}`}
                         onClick={() => deleteTask(t.id)}
-                        className="inline-flex min-h-9 items-center gap-1 rounded-lg border px-3 text-xs font-semibold"
+                        className="btn-secondary min-h-9 px-3 text-xs"
                         style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -872,22 +896,29 @@ export function AdminConsole() {
               })
             )}
           </div>
+
+          <Pagination
+            page={taskPage}
+            pageSize={TASK_PAGE_SIZE}
+            total={taskTotal}
+            onPageChange={setTaskPage}
+            ariaLabel="任务列表分页"
+          />
         </section>
       )}
 
-      {/* Tab 3: Glossary Manager */}
+      {/* Tab 3: Glossary */}
       {activeTab === "glossary" && (
-        <section role="tabpanel" className="space-y-6">
+        <section
+          role="tabpanel"
+          aria-labelledby="admin-tab-glossary"
+          className="space-y-6"
+        >
           <div className="grid gap-4 lg:grid-cols-2">
-            {/* Single Term Form */}
-            <form
-              onSubmit={handleAddGlossary}
-              className="space-y-3 rounded-2xl border p-5"
-              style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--surface-card)" }}
-            >
+            <form onSubmit={handleAddGlossary} className="surface-card space-y-3 rounded-2xl p-5">
               <h2 className="flex items-center gap-1.5 text-base font-bold">
                 <Plus className="h-4 w-4" style={{ color: "var(--brand)" }} aria-hidden="true" />
-                新增 / 覆盖标准术语
+                <span>新增或覆盖术语</span>
               </h2>
               <div className="grid gap-3 sm:grid-cols-2">
                 <input
@@ -897,18 +928,16 @@ export function AdminConsole() {
                   onChange={(e) => setNewSource(e.target.value)}
                   placeholder="英文原文（如 Soul Lantern）"
                   aria-label="英文原文"
-                  className="rounded-xl border px-3 py-2"
-                  style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--surface-elevated)" }}
+                  className="field-input rounded-xl px-3 py-2"
                 />
                 <input
                   type="text"
                   required
                   value={newTarget}
                   onChange={(e) => setNewTarget(e.target.value)}
-                  placeholder="简体中文标准译名（如 灵魂灯笼）"
+                  placeholder="简体中文译名（如 灵魂灯笼）"
                   aria-label="简体中文译名"
-                  className="rounded-xl border px-3 py-2"
-                  style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--surface-elevated)" }}
+                  className="field-input rounded-xl px-3 py-2"
                 />
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
@@ -916,8 +945,7 @@ export function AdminConsole() {
                   value={newDomain}
                   onChange={(e) => setNewDomain(e.target.value as GlossaryDomain)}
                   aria-label="术语领域"
-                  className="rounded-xl border px-3 py-2"
-                  style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--surface-elevated)" }}
+                  className="field-input rounded-xl px-3 py-2"
                 >
                   {GLOSSARY_DOMAINS.map((d) => (
                     <option key={d} value={d}>
@@ -931,38 +959,33 @@ export function AdminConsole() {
                   onChange={(e) => setNewContext(e.target.value)}
                   placeholder="备注/语境（可选）"
                   aria-label="术语语境备注"
-                  className="rounded-xl border px-3 py-2"
-                  style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--surface-elevated)" }}
+                  className="field-input rounded-xl px-3 py-2"
                 />
               </div>
               <button
                 type="submit"
                 disabled={busyId === "add-glossary"}
-                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl px-4 text-sm font-semibold"
-                style={{ backgroundColor: "var(--brand)", color: "var(--brand-on)" }}
+                className="btn-primary text-sm"
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 <span>保存术语</span>
               </button>
             </form>
 
-            {/* Bulk Import Form */}
             <form
               onSubmit={handleBulkImportGlossary}
-              className="space-y-3 rounded-2xl border p-5"
-              style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--surface-card)" }}
+              className="surface-card space-y-3 rounded-2xl p-5"
             >
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="flex items-center gap-1.5 text-base font-bold">
                   <Upload className="h-4 w-4" style={{ color: "var(--brand)" }} aria-hidden="true" />
-                  批量导入术语（JSON 或 English=中文）
+                  <span>批量导入（JSON 或 English=中文）</span>
                 </h2>
                 <select
                   value={bulkDomain}
                   onChange={(e) => setBulkDomain(e.target.value as GlossaryDomain)}
                   aria-label="批量导入领域"
-                  className="rounded-lg border px-2.5 py-1 text-xs"
-                  style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--surface-elevated)" }}
+                  className="field-input min-h-9 rounded-lg px-2.5 py-1 text-xs"
                 >
                   {GLOSSARY_DOMAINS.map((d) => (
                     <option key={d} value={d}>
@@ -976,39 +999,43 @@ export function AdminConsole() {
                 required
                 value={bulkText}
                 onChange={(e) => setBulkText(e.target.value)}
-                placeholder={'每行一条，例如：\nCopper Block=铜块\nDeepslate Ore=深板岩矿石\n或直接粘贴 {"Copper Block": "铜块"}'}
+                placeholder={
+                  '每行一条，例如：\nCopper Block=铜块\nDeepslate Ore=深板岩矿石\n或粘贴 {"Copper Block": "铜块"}'
+                }
                 aria-label="批量术语内容"
-                className="w-full rounded-xl border p-3 font-mono text-xs"
-                style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--surface-elevated)" }}
+                className="field-input w-full rounded-xl p-3 font-mono text-xs"
               />
               <button
                 type="submit"
                 disabled={busyId === "bulk-glossary"}
-                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl px-4 text-sm font-semibold"
-                style={{ backgroundColor: "var(--brand)", color: "var(--brand-on)" }}
+                className="btn-primary text-sm"
               >
                 <Upload className="h-4 w-4" aria-hidden="true" />
-                <span>执行批量导入</span>
+                <span>执行导入</span>
               </button>
             </form>
           </div>
 
-          <div className="flex flex-wrap gap-3">
+          <div className="flex flex-col gap-3 sm:flex-row">
             <input
               type="search"
               value={glossaryQ}
-              onChange={(e) => setGlossaryQ(e.target.value)}
+              onChange={(e) => {
+                setGlossaryQ(e.target.value);
+                setGlossaryPage(1);
+              }}
               placeholder="搜索英文或中文术语…"
               aria-label="搜索术语"
-              className="min-w-60 flex-1 rounded-xl border px-3.5 py-2"
-              style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--surface-card)" }}
+              className="field-input flex-1 rounded-xl px-3.5 py-2"
             />
             <select
               value={glossaryDomain}
-              onChange={(e) => setGlossaryDomain(e.target.value)}
+              onChange={(e) => {
+                setGlossaryDomain(e.target.value);
+                setGlossaryPage(1);
+              }}
               aria-label="筛选术语领域"
-              className="rounded-xl border px-3.5 py-2"
-              style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--surface-card)" }}
+              className="field-input rounded-xl px-3.5 py-2 sm:w-44"
             >
               <option value="all">全部领域</option>
               {GLOSSARY_DOMAINS.map((d) => (
@@ -1019,8 +1046,17 @@ export function AdminConsole() {
             </select>
           </div>
 
-          <div className="table-wrapper">
-            <table className="bilingual-table text-sm">
+          <div tabIndex={0} role="region" aria-label="标准译名词库列表" className="table-wrapper">
+            <table
+              className="bilingual-table text-sm"
+              style={
+                {
+                  "--label-2": '"简体中文译名"',
+                  "--label-3": '"领域"',
+                  "--label-4": '"操作"',
+                } as React.CSSProperties
+              }
+            >
               <caption className="visually-hidden">Minecraft 标准译名词库列表</caption>
               <thead>
                 <tr>
@@ -1061,7 +1097,7 @@ export function AdminConsole() {
                           type="button"
                           disabled={busyId === `delterm:${term.id}`}
                           onClick={() => deleteGlossaryTerm(term.id)}
-                          className="inline-flex min-h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold"
+                          className="btn-secondary min-h-8 px-2.5 py-1 text-xs"
                           style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
                         >
                           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1074,29 +1110,43 @@ export function AdminConsole() {
               </tbody>
             </table>
           </div>
+
+          <Pagination
+            page={glossaryPage}
+            pageSize={GLOSSARY_PAGE_SIZE}
+            total={glossaryTotal}
+            onPageChange={setGlossaryPage}
+            ariaLabel="术语词库分页"
+          />
         </section>
       )}
 
-      {/* Tab 4: Users & Ban Management */}
+      {/* Tab 4: Users */}
       {activeTab === "users" && (
-        <section role="tabpanel" className="space-y-4">
+        <section
+          role="tabpanel"
+          aria-labelledby="admin-tab-users"
+          className="space-y-4"
+        >
           <input
             type="search"
             value={userQ}
-            onChange={(e) => setUserQ(e.target.value)}
+            onChange={(e) => {
+              setUserQ(e.target.value);
+              setUserPage(1);
+            }}
             placeholder="搜索用户名或邮箱…"
             aria-label="搜索用户"
-            className="w-full max-w-md rounded-xl border px-3.5 py-2"
-            style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--surface-card)" }}
+            className="field-input w-full rounded-xl px-3.5 py-2 sm:max-w-md"
           />
 
-          <div className="space-y-2.5">
+          <div className="space-y-3">
             {loadingTab ? (
-              <div className="py-10 text-center">
+              <div className="py-12 text-center">
                 <Loader2 className="mx-auto h-6 w-6 animate-spin" style={{ color: "var(--brand)" }} />
               </div>
             ) : users.length === 0 ? (
-              <p className="py-10 text-center text-sm" style={{ color: "var(--text-muted)" }}>
+              <p className="surface-card rounded-2xl py-12 text-center text-sm" style={{ color: "var(--text-muted)" }}>
                 暂无用户记录
               </p>
             ) : (
@@ -1105,20 +1155,16 @@ export function AdminConsole() {
                 return (
                   <div
                     key={u.id}
-                    className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border p-4"
-                    style={{
-                      borderColor: "var(--border-subtle)",
-                      backgroundColor: "var(--surface-card)",
-                    }}
+                    className="surface-card flex flex-col gap-4 rounded-2xl p-4 sm:flex-row sm:items-center sm:justify-between"
                   >
-                    <div className="space-y-1">
+                    <div className="min-w-0 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2 text-xs">
                         <span
                           className="rounded-md px-2 py-0.5 font-semibold"
                           style={{
                             backgroundColor:
                               u.role === "admin"
-                                ? "color-mix(in srgb, var(--brand) 14%, transparent)"
+                                ? "color-mix(in oklab, var(--brand) 12%, transparent)"
                                 : "var(--surface-elevated)",
                             color: u.role === "admin" ? "var(--brand)" : "var(--text-muted)",
                           }}
@@ -1129,7 +1175,7 @@ export function AdminConsole() {
                           <span
                             className="rounded-md px-2 py-0.5 font-semibold"
                             style={{
-                              backgroundColor: "color-mix(in srgb, var(--danger) 14%, transparent)",
+                              backgroundColor: "color-mix(in oklab, var(--danger) 12%, transparent)",
                               color: "var(--danger)",
                             }}
                           >
@@ -1140,9 +1186,12 @@ export function AdminConsole() {
                           提交任务：{u.taskCount} 次
                         </span>
                       </div>
-                      <p className="font-bold">
+                      <p className="truncate font-bold">
                         {u.name}
-                        <span className="ms-2 font-mono text-xs font-normal" style={{ color: "var(--text-muted)" }}>
+                        <span
+                          className="ms-2 font-mono text-xs font-normal"
+                          style={{ color: "var(--text-muted)" }}
+                        >
                           {u.email}
                         </span>
                         {isSelf && (
@@ -1161,8 +1210,7 @@ export function AdminConsole() {
                           onClick={() =>
                             updateUser(u, { role: u.role === "admin" ? "user" : "admin" })
                           }
-                          className="inline-flex min-h-9 items-center gap-1 rounded-lg border px-3 text-xs font-semibold"
-                          style={{ borderColor: "var(--border-subtle)" }}
+                          className="btn-secondary min-h-9 px-3 text-xs"
                         >
                           {u.role === "admin" ? (
                             <>
@@ -1188,10 +1236,10 @@ export function AdminConsole() {
                               void updateUser(u, { banned: true, banReason: reason || null });
                             }
                           }}
-                          className="inline-flex min-h-9 items-center gap-1 rounded-lg border px-3 text-xs font-semibold"
+                          className="btn-secondary min-h-9 px-3 text-xs"
                           style={{
-                            borderColor: u.banned ? "var(--brand)" : "var(--danger)",
-                            color: u.banned ? "var(--brand)" : "var(--danger)",
+                            borderColor: u.banned ? "var(--success)" : "var(--danger)",
+                            color: u.banned ? "var(--success)" : "var(--danger)",
                           }}
                         >
                           <Ban className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1204,6 +1252,14 @@ export function AdminConsole() {
               })
             )}
           </div>
+
+          <Pagination
+            page={userPage}
+            pageSize={USER_PAGE_SIZE}
+            total={userTotal}
+            onPageChange={setUserPage}
+            ariaLabel="用户列表分页"
+          />
         </section>
       )}
     </div>

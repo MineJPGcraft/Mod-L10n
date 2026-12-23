@@ -84,14 +84,14 @@ export const NON_RETRYABLE_ERROR_CODES: ReadonlySet<ErrorCode> = new Set([
 
 export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
   awaiting_upload: "等待上传",
-  queued_parse: "排队解析中",
-  parsing: "正在解析模组",
-  queued_translate: "排队翻译中",
-  translating: "AI 汉化中",
-  packaging: "校验并打包资源包",
-  completed: "翻译完成",
-  reused_artifact: "命中缓存秒传",
-  failed: "任务失败",
+  queued_parse: "排队中",
+  parsing: "解析模组中",
+  queued_translate: "等待翻译",
+  translating: "正在翻译",
+  packaging: "正在打包",
+  completed: "已完成",
+  reused_artifact: "已有成品",
+  failed: "处理失败",
 };
 
 export const LOADER_LABELS: Record<ModLoader, string> = {
@@ -99,5 +99,5 @@ export const LOADER_LABELS: Record<ModLoader, string> = {
   neoforge: "NeoForge",
   forge: "Forge",
   quilt: "Quilt",
-  unknown: "通用/未知",
+  unknown: "通用",
 };

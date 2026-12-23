@@ -18,12 +18,6 @@ function getEffectiveScheme(): Scheme {
   return getSystemScheme();
 }
 
-/**
- * Two-state color-scheme toggle following Modern Web Guidance:
- * - Only stores an explicit override in localStorage when diverging from OS preference
- * - Removes the stored key when reverting back to match OS preference
- * - Syncs across browser tabs via `storage` event
- */
 export function ThemeToggle() {
   const [effective, setEffective] = useState<Scheme>("light");
 
@@ -75,8 +69,9 @@ export function ThemeToggle() {
     <button
       type="button"
       onClick={toggle}
-      aria-label={effective === "dark" ? "切换至浅色模式" : "切换至深色模式"}
-      className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg border px-2.5 transition-colors hover:opacity-90"
+      aria-label={effective === "dark" ? "切换为浅色外观" : "切换为深色外观"}
+      title={effective === "dark" ? "切换为浅色外观" : "切换为深色外观"}
+      className="inline-flex min-h-10 min-w-10 cursor-pointer items-center justify-center rounded-xl border transition-colors hover:bg-[var(--surface-hover)]"
       style={{
         borderColor: "var(--border-subtle)",
         backgroundColor: "var(--surface-elevated)",

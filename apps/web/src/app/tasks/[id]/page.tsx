@@ -6,7 +6,7 @@ import { TaskMonitor } from "@/components/task-monitor";
 import { getTaskSnapshot } from "@/lib/data";
 
 export const metadata: Metadata = {
-  title: "任务实时进度",
+  title: "任务进度",
 };
 
 export const dynamic = "force-dynamic";
@@ -23,14 +23,14 @@ export default async function TaskDetailPage({
   }
 
   return (
-    <div className="space-y-5">
+    <div className="mx-auto max-w-3xl space-y-5">
       <Link
         href="/tasks"
-        className="inline-flex items-center gap-1.5 text-sm font-medium no-underline hover:underline"
+        className="inline-flex min-h-10 items-center gap-1.5 text-sm font-medium no-underline hover:underline"
         style={{ color: "var(--text-muted)" }}
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-        <span>返回任务列表</span>
+        <span>返回我的任务</span>
       </Link>
       <TaskMonitor initialTask={snapshot} />
     </div>

@@ -1,23 +1,56 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { desc, eq } from "drizzle-orm";
-import { ArrowRight, Upload } from "lucide-react";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  Clock,
+  ListChecks,
+  Upload,
+} from "lucide-react";
 import { getDb, modVersions, translationTasks } from "@mod-l10n/db";
 import {
+  ACTIVE_TASK_STATUSES,
   LOADER_LABELS,
   TASK_STATUS_LABELS,
   type ModLoader,
   type TaskStatus,
 } from "@mod-l10n/shared";
+import { Pagination } from "@/components/pagination";
 import { getServerSession } from "@/lib/auth";
 
 export const metadata: Metadata = {
-  title: "我的翻译任务",
+  title: "我的任务",
 };
 
 export const dynamic = "force-dynamic";
 
-export default async function TasksPage() {
+type StatusFilter = "all" | "active" | "done" | "failed";
+
+const FILTER_OPTIONS: Array<{ id: StatusFilter; label: string }> = [
+  { id: "all", label: "全部" },
+  { id: "active", label: "进行中" },
+  { id: "done", label: "已完成" },
+  { id: "failed", label: "失败" },
+];
+
+const PAGE_SIZE = 12;
+
+export default async function TasksPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const sp = await searchParams;
+  const rawFilter = typeof sp.status === "string" ? sp.status : "all";
+  const statusFilter: StatusFilter =
+    rawFilter === "active" || rawFilter === "done" || rawFilter === "failed"
+      ? rawFilter
+      : "all";
+  const rawPage = Number(typeof sp.page === "string" ? sp.page : "1");
+  const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+
   const session = await getServerSession();
   const userId = session?.user?.id;
 
@@ -25,129 +58,210 @@ export default async function TasksPage() {
     task: typeof translationTasks.$inferSelect;
     version: typeof modVersions.$inferSelect | null;
   }> = [];
+  let total = 0;
   let dbUnavailable = false;
 
   try {
     const db = getDb();
-    const base = db
+    const conditions = [];
+
+    if (userId) {
+      conditions.push(eq(translationTasks.userId, userId));
+    }
+
+    if (statusFilter === "active") {
+      conditions.push(inArray(translationTasks.status, [...ACTIVE_TASK_STATUSES]));
+    } else if (statusFilter === "done") {
+      conditions.push(inArray(translationTasks.status, ["completed", "reused_artifact"]));
+    } else if (statusFilter === "failed") {
+      conditions.push(eq(translationTasks.status, "failed"));
+    }
+
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const [countRow] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(translationTasks)
+      .where(whereClause);
+
+    total = countRow?.count ?? 0;
+
+    rows = await db
       .select({
         task: translationTasks,
         version: modVersions,
       })
       .from(translationTasks)
-      .leftJoin(modVersions, eq(translationTasks.modVersionId, modVersions.id));
-
-    rows = userId
-      ? await base
-          .where(eq(translationTasks.userId, userId))
-          .orderBy(desc(translationTasks.createdAt))
-          .limit(30)
-      : await base.orderBy(desc(translationTasks.createdAt)).limit(20);
+      .leftJoin(modVersions, eq(translationTasks.modVersionId, modVersions.id))
+      .where(whereClause)
+      .orderBy(desc(translationTasks.createdAt))
+      .limit(PAGE_SIZE)
+      .offset((page - 1) * PAGE_SIZE);
   } catch {
     dbUnavailable = true;
   }
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-extrabold tracking-tight">翻译任务中心</h1>
-          <p className="mt-1 text-sm" style={{ color: "var(--text-muted)" }}>
-            {userId ? "查看你提交的模组汉化任务实时状态与历史成品" : "最近提交的翻译任务记录"}
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+        <div className="space-y-1">
+          <h1 className="page-title">我的任务</h1>
+          <p className="text-sm" style={{ color: "var(--text-muted)" }}>
+            {userId ? "查看你的模组汉化进度与历史记录" : "最近提交的汉化任务"}
           </p>
         </div>
-        <Link
-          href="/upload"
-          className="inline-flex min-h-11 items-center gap-2 rounded-xl px-5 text-sm font-semibold no-underline"
-          style={{
-            backgroundColor: "var(--brand)",
-            color: "var(--brand-on)",
-          }}
-        >
+        <Link href="/upload" className="btn-primary w-full text-sm sm:w-auto">
           <Upload className="h-4 w-4" aria-hidden="true" />
-          <span>新建翻译任务</span>
+          <span>新建汉化任务</span>
         </Link>
       </div>
+
+      {/* Filter Pills */}
+      <nav aria-label="按任务状态筛选" className="tab-strip">
+        {FILTER_OPTIONS.map((opt) => {
+          const active = statusFilter === opt.id;
+          const href = opt.id === "all" ? "/tasks" : `/tasks?status=${opt.id}`;
+          return (
+            <Link
+              key={opt.id}
+              href={href}
+              aria-current={active ? "page" : undefined}
+              className="tab-item no-underline"
+              data-selected={active ? "true" : undefined}
+              style={
+                active
+                  ? {
+                      color: "var(--brand)",
+                      fontWeight: 700,
+                      borderBottom: "3px solid var(--brand)",
+                    }
+                  : undefined
+              }
+            >
+              {opt.label}
+            </Link>
+          );
+        })}
+      </nav>
 
       {dbUnavailable ? (
         <div
           role="status"
-          className="rounded-2xl border p-5 text-sm"
-          style={{ borderColor: "var(--warning)" }}
-        >
-          数据库连接未就绪，请先配置 PostgreSQL 并初始化迁移。
-        </div>
-      ) : rows.length === 0 ? (
-        <div
-          className="rounded-2xl border px-6 py-16 text-center"
+          className="rounded-2xl border p-4 text-sm"
           style={{
-            borderColor: "var(--border-subtle)",
-            backgroundColor: "var(--surface-card)",
+            borderColor: "var(--warning)",
+            backgroundColor: "color-mix(in oklab, var(--warning) 8%, var(--surface-card))",
           }}
         >
-          <p className="font-semibold">还没有翻译任务记录</p>
-          <p className="mt-1 text-sm" style={{ color: "var(--text-muted)" }}>
-            上传一个模组 .jar 文件体验自动抽取与 AI 汉化吧。
-          </p>
+          暂时无法加载任务列表，请稍后刷新重试。
         </div>
+      ) : rows.length === 0 ? (
+        <section className="surface-card flex flex-col items-center justify-center rounded-2xl px-6 py-16 text-center">
+          <ListChecks
+            className="mb-3 h-10 w-10"
+            style={{ color: "var(--text-muted)" }}
+            aria-hidden="true"
+          />
+          <h2 className="text-base font-bold">暂无任务记录</h2>
+          <p className="mt-1 text-sm" style={{ color: "var(--text-muted)" }}>
+            {statusFilter === "all"
+              ? "上传一个模组 .jar 文件开始自动汉化。"
+              : "当前筛选条件下没有任务。"}
+          </p>
+          <div className="mt-5 flex flex-wrap justify-center gap-2.5">
+            {statusFilter !== "all" && (
+              <Link href="/tasks" className="btn-secondary text-sm">
+                查看全部任务
+              </Link>
+            )}
+            <Link href="/upload" className="btn-primary text-sm">
+              <Upload className="h-4 w-4" aria-hidden="true" />
+              <span>上传模组</span>
+            </Link>
+          </div>
+        </section>
       ) : (
-        <ul className="space-y-3" role="list">
-          {rows.map(({ task, version }) => {
-            const status = task.status as TaskStatus;
-            const loader = (version?.loader ?? "unknown") as ModLoader;
-            return (
-              <li
-                key={task.id}
-                className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border p-4 sm:p-5"
-                style={{
-                  borderColor: "var(--border-subtle)",
-                  backgroundColor: "var(--surface-card)",
-                }}
-              >
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      className="rounded-full px-2.5 py-0.5 text-xs font-semibold"
-                      style={{
-                        backgroundColor:
-                          status === "failed"
-                            ? "color-mix(in srgb, var(--danger) 14%, transparent)"
-                            : "color-mix(in srgb, var(--brand) 14%, transparent)",
-                        color: status === "failed" ? "var(--danger)" : "var(--brand)",
-                      }}
-                    >
-                      {TASK_STATUS_LABELS[status] ?? status}
-                    </span>
-                    <span className="text-xs" style={{ color: "var(--text-muted)" }}>
-                      {task.createdAt.toLocaleString("zh-CN")}
-                    </span>
-                  </div>
-                  <p className="font-bold">
-                    {version ? `${version.displayName} v${version.modVersion}` : task.fileName}
-                  </p>
-                  <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                    {version
-                      ? `${LOADER_LABELS[loader]} · MC ${version.mcVersion} · 进度 ${task.progressDone}/${task.progressTotal}`
-                      : `文件 ${task.fileName}`}
-                  </p>
-                </div>
+        <>
+          <ul className="space-y-3" role="list">
+            {rows.map(({ task, version }) => {
+              const status = task.status as TaskStatus;
+              const loader = (version?.loader ?? "unknown") as ModLoader;
+              const isSuccess = status === "completed" || status === "reused_artifact";
+              const isFailed = status === "failed";
+              const statusColor = isFailed
+                ? "var(--danger)"
+                : isSuccess
+                  ? "var(--success)"
+                  : "var(--brand)";
 
-                <Link
-                  href={`/tasks/${task.id}`}
-                  className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border px-4 text-sm font-semibold no-underline"
-                  style={{
-                    borderColor: "var(--border-subtle)",
-                    backgroundColor: "var(--surface-elevated)",
-                    color: "var(--text-primary)",
-                  }}
+              return (
+                <li
+                  key={task.id}
+                  className="surface-card flex flex-col gap-3 rounded-2xl p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5"
                 >
-                  <span>查看详情</span>
-                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
+                  <div className="min-w-0 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span
+                        className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-semibold"
+                        style={{
+                          backgroundColor: `color-mix(in oklab, ${statusColor} 12%, transparent)`,
+                          color: statusColor,
+                        }}
+                      >
+                        {isSuccess && <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />}
+                        {isFailed && <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />}
+                        {!isSuccess && !isFailed && <Clock className="h-3.5 w-3.5" aria-hidden="true" />}
+                        <span>{TASK_STATUS_LABELS[status] ?? status}</span>
+                      </span>
+                      <time
+                        dateTime={task.createdAt.toISOString()}
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {task.createdAt.toLocaleString("zh-CN", {
+                          month: "2-digit",
+                          day: "2-digit",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </time>
+                    </div>
+
+                    <p className="truncate text-base font-bold">
+                      {version ? `${version.displayName} v${version.modVersion}` : task.fileName}
+                    </p>
+
+                    <p className="text-xs sm:text-sm" style={{ color: "var(--text-muted)" }}>
+                      {version
+                        ? `${LOADER_LABELS[loader]} · MC ${version.mcVersion}`
+                        : task.fileName}
+                      {task.progressTotal > 0 &&
+                        ` · 词条 ${task.progressDone}/${task.progressTotal}`}
+                    </p>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Link
+                      href={`/tasks/${task.id}`}
+                      className="btn-secondary w-full text-sm sm:w-auto"
+                    >
+                      <span>查看详情</span>
+                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    </Link>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+
+          <Pagination
+            page={page}
+            pageSize={PAGE_SIZE}
+            total={total}
+            basePath="/tasks"
+            query={{ status: statusFilter }}
+            ariaLabel="任务列表分页"
+          />
+        </>
       )}
     </div>
   );

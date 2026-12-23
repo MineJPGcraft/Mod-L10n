@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { AlertTriangle, ArrowLeft, ChevronDown, Download, Package } from "lucide-react";
 import { LOADER_LABELS, type ModLoader } from "@mod-l10n/shared";
 import { ArtifactPreviewTable } from "@/components/artifact-preview-table";
+import { PackSelectButton } from "@/components/pack-select-button";
 import { getArtifactDetail } from "@/lib/data";
 
 export const dynamic = "force-dynamic";
@@ -88,13 +89,26 @@ export default async function ArtifactDetailPage({
           </div>
 
           <div className="flex shrink-0 flex-col items-stretch gap-2 sm:items-start lg:items-end">
-            <a
-              href={`/api/artifacts/${detail.artifact.id}/download`}
-              className="btn-primary text-sm"
-            >
-              <Download className="h-4 w-4" aria-hidden="true" />
-              <span>下载汉化资源包 (.zip)</span>
-            </a>
+            <div className="flex flex-wrap gap-2">
+              <PackSelectButton
+                item={{
+                  artifactId: detail.artifact.id,
+                  modId: detail.version.modId,
+                  displayName: detail.version.displayName,
+                  modVersion: detail.version.modVersion,
+                  mcVersion: detail.version.mcVersion,
+                  loader,
+                  targetLang: detail.artifact.targetLang,
+                }}
+              />
+              <a
+                href={`/api/artifacts/${detail.artifact.id}/download`}
+                className="btn-primary text-sm"
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                <span>下载汉化资源包 (.zip)</span>
+              </a>
+            </div>
             <p
               className="flex items-center gap-1.5 text-xs"
               style={{ color: "var(--text-muted)" }}

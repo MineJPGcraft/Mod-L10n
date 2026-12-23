@@ -173,6 +173,7 @@ export async function getTaskSnapshot(taskId: string): Promise<TaskSnapshot | nu
     modelName: row.task.modelName,
     errorCode: row.task.errorCode,
     errorDetail: row.task.errorDetail,
+    userNotes: row.task.userPrompt ?? null,
     attempt: row.task.attempt,
     artifactId: row.task.artifactId,
     modInfo: row.version
@@ -186,6 +187,30 @@ export async function getTaskSnapshot(taskId: string): Promise<TaskSnapshot | nu
       : null,
     createdAt: row.task.createdAt.toISOString(),
     updatedAt: row.task.updatedAt.toISOString(),
+  };
+}
+
+export async function getTaskOwnershipInfo(taskId: string): Promise<{
+  userId: string | null;
+  status: TaskStatus;
+  artifactId: string | null;
+} | null> {
+  const db = getDb();
+  const [row] = await db
+    .select({
+      userId: translationTasks.userId,
+      status: translationTasks.status,
+      artifactId: translationTasks.artifactId,
+    })
+    .from(translationTasks)
+    .where(eq(translationTasks.id, taskId))
+    .limit(1);
+
+  if (!row) return null;
+  return {
+    userId: row.userId,
+    status: row.status as TaskStatus,
+    artifactId: row.artifactId,
   };
 }
 

@@ -181,6 +181,7 @@ export const translationTasks = pgTable(
     }),
     status: text("status").notNull().default("awaiting_upload"),
     mode: text("mode").notNull().default("fast"), // fast | agent_fallback
+    userPrompt: text("user_prompt"),
     progressDone: integer("progress_done").notNull().default(0),
     progressTotal: integer("progress_total").notNull().default(0),
     tokenUsed: integer("token_used").notNull().default(0),

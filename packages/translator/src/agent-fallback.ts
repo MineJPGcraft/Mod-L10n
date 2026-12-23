@@ -19,12 +19,15 @@ import {
   runFastTranslationPipeline,
   type FastTranslationResult,
 } from "./fast-pipeline";
+import { TaskCancelledError } from "./rate-limiter";
 
 export interface AgentFallbackOptions {
   taskId: string;
   archiveBytes: Uint8Array;
   initialParse: ParsedModArchive;
   targetLang?: string;
+  userNotes?: string | null;
+  abortSignal?: AbortSignal;
   onProgress?: (done: number, total: number) => Promise<void>;
 }
 
@@ -59,10 +62,14 @@ async function runExternalSandboxCommand(params: {
   inputJarPath: string;
   outputDir: string;
   timeoutMs: number;
+  abortSignal?: AbortSignal;
 }): Promise<Record<string, Record<string, string>>> {
   const [bin, ...baseArgs] = params.command.split(/\s+/).filter(Boolean);
   if (!bin) {
     throw new Error("AGENT_SANDBOX_COMMAND 配置为空");
+  }
+  if (params.abortSignal?.aborted) {
+    throw new TaskCancelledError();
   }
 
   await new Promise<void>((resolve, reject) => {
@@ -76,7 +83,15 @@ async function runExternalSandboxCommand(params: {
     );
 
     let stderr = "";
+    const onAbort = () => {
+      child.kill("SIGKILL");
+      clearTimeout(timer);
+      reject(new TaskCancelledError());
+    };
+    params.abortSignal?.addEventListener("abort", onAbort, { once: true });
+
     const timer = setTimeout(() => {
+      params.abortSignal?.removeEventListener("abort", onAbort);
       child.kill("SIGKILL");
       reject(new Error(`沙箱探索 Agent 超时 (${params.timeoutMs}ms)`));
     }, params.timeoutMs);
@@ -87,12 +102,16 @@ async function runExternalSandboxCommand(params: {
 
     child.on("error", (err) => {
       clearTimeout(timer);
+      params.abortSignal?.removeEventListener("abort", onAbort);
       reject(err);
     });
 
     child.on("close", (code) => {
       clearTimeout(timer);
-      if (code === 0) {
+      params.abortSignal?.removeEventListener("abort", onAbort);
+      if (params.abortSignal?.aborted) {
+        reject(new TaskCancelledError());
+      } else if (code === 0) {
         resolve();
       } else {
         reject(new Error(`沙箱探索 Agent 退出码 ${code}: ${stderr}`));
@@ -146,6 +165,7 @@ export async function runAgentFallbackPipeline(
         inputJarPath,
         outputDir: outDir,
         timeoutMs: env.AGENT_FALLBACK_TIMEOUT_MS,
+        abortSignal: options.abortSignal,
       });
 
       const warnings: string[] = [];
@@ -276,9 +296,14 @@ export async function runAgentFallbackPipeline(
 
       await explorer.generate({
         prompt: `标准解析器未能提取语言文件，原因：\n${options.initialParse.fallbackReasons.join("\n")}\n压缩包共 ${options.initialParse.manifest.totalEntries} 个条目。请探索并提取可翻译的英文语言文件。`,
+        abortSignal: options.abortSignal,
       });
 
       recoveredLangFiles.push(...discovered);
+    }
+
+    if (options.abortSignal?.aborted) {
+      throw new TaskCancelledError();
     }
 
     if (recoveredLangFiles.length === 0) {
@@ -303,6 +328,8 @@ export async function runAgentFallbackPipeline(
       modId: options.initialParse.metadata?.modId ?? "unknown_mod",
       mcVersion: options.initialParse.metadata?.mcVersion ?? "1.21.1",
       targetLang,
+      userNotes: options.userNotes,
+      abortSignal: options.abortSignal,
       sourceLangFiles: [...mergedByNamespace.values()],
       onChunkCompleted: options.onProgress
         ? async (p) => {

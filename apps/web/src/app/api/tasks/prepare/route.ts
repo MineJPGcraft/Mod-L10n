@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { and, eq, gte, inArray, sql } from "drizzle-orm";
+import { sanitizeUserTranslationNotes } from "@mod-l10n/core";
 import {
   getDb,
   modVersions,
@@ -69,7 +70,21 @@ export async function POST(request: Request) {
     );
   }
 
-  const { fileName, fileSize, sha256, targetLang } = parsed.data;
+  const { fileName, fileSize, sha256, targetLang, userNotes } = parsed.data;
+
+  // Validate & sanitize user-provided AI translation guidance notes against prompt injection
+  const notesCheck = sanitizeUserTranslationNotes(userNotes);
+  if (!notesCheck.ok) {
+    return NextResponse.json(
+      {
+        errorCode: ERROR_CODES.INVALID_USER_NOTES,
+        message: notesCheck.reason ?? "补充翻译说明包含不允许的内容",
+      },
+      { status: 400 },
+    );
+  }
+  const sanitizedUserPrompt = notesCheck.sanitized;
+
   const maxBytes = env.MAX_UPLOAD_SIZE_MB * 1024 * 1024;
   if (fileSize > maxBytes) {
     return NextResponse.json(
@@ -182,6 +197,7 @@ export async function POST(request: Request) {
           tmpR2Key: tmpKey,
           fileName,
           fileSize,
+          userPrompt: sanitizedUserPrompt,
           updatedAt: new Date(),
         })
         .where(eq(translationTasks.id, inflight.id));
@@ -265,6 +281,7 @@ export async function POST(request: Request) {
       uploadSha256: sha256,
       tmpR2Key,
       targetLang,
+      userPrompt: sanitizedUserPrompt,
       status: "awaiting_upload",
       mode: "fast",
     });

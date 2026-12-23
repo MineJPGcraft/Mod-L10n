@@ -2,8 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
+import { getEnv } from "@mod-l10n/shared";
 import { TaskMonitor } from "@/components/task-monitor";
-import { getTaskSnapshot } from "@/lib/data";
+import { getCurrentUserWithRole } from "@/lib/admin";
+import { getTaskOwnershipInfo, getTaskSnapshot } from "@/lib/data";
 
 export const metadata: Metadata = {
   title: "任务进度",
@@ -17,10 +19,23 @@ export default async function TaskDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const snapshot = await getTaskSnapshot(id).catch(() => null);
-  if (!snapshot) {
+  const [snapshot, ownership, currentUser] = await Promise.all([
+    getTaskSnapshot(id).catch(() => null),
+    getTaskOwnershipInfo(id).catch(() => null),
+    getCurrentUserWithRole().catch(() => null),
+  ]);
+
+  if (!snapshot || !ownership) {
     notFound();
   }
+
+  const env = getEnv();
+  const isOwner = Boolean(currentUser && ownership.userId && currentUser.id === ownership.userId);
+  const isAdmin = Boolean(currentUser && currentUser.role === "admin" && !currentUser.banned);
+  const canManage = isOwner || isAdmin || (!ownership.userId && env.ALLOW_ANONYMOUS_UPLOAD);
+  const ownsGeneratedArtifact = Boolean(
+    canManage && ownership.status === "completed" && ownership.artifactId,
+  );
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
@@ -32,7 +47,11 @@ export default async function TaskDetailPage({
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
         <span>返回我的任务</span>
       </Link>
-      <TaskMonitor initialTask={snapshot} />
+      <TaskMonitor
+        initialTask={snapshot}
+        canManage={canManage}
+        ownsGeneratedArtifact={ownsGeneratedArtifact}
+      />
     </div>
   );
 }

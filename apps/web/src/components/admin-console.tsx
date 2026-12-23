@@ -28,6 +28,7 @@ import {
   LOADER_LABELS,
   TASK_STATUS_LABELS,
   TASK_STATUSES,
+  TERMINAL_TASK_STATUSES,
   type GlossaryDomain,
   type ModLoader,
   type TaskStatus,
@@ -795,14 +796,16 @@ export function AdminConsole() {
               </p>
             ) : (
               tasks.map((t) => {
-                const isActive = !["completed", "reused_artifact", "failed"].includes(t.status);
+                const isActive = !TERMINAL_TASK_STATUSES.includes(t.status);
                 const isSuccess = t.status === "completed" || t.status === "reused_artifact";
                 const statusColor =
                   t.status === "failed"
                     ? "var(--danger)"
-                    : isSuccess
-                      ? "var(--success)"
-                      : "var(--brand)";
+                    : t.status === "cancelled"
+                      ? "var(--text-muted)"
+                      : isSuccess
+                        ? "var(--success)"
+                        : "var(--brand)";
 
                 return (
                   <div

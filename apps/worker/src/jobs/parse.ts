@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import type { PgBoss } from "pg-boss";
 import { ArchiveSecurityError } from "@mod-l10n/core";
 import {
@@ -16,8 +16,10 @@ import {
   type ErrorCode,
 } from "@mod-l10n/shared";
 import { getR2Storage } from "@mod-l10n/storage";
+import { isTaskCancelledError, TaskCancelledError } from "@mod-l10n/translator";
 import { logger } from "../logger";
 import { parseArchiveOffThread } from "../parse-worker-thread";
+import { cleanupCancelledTask, createTaskCancellationMonitor } from "./cancellation";
 
 export async function runParseJob(
   boss: PgBoss,
@@ -40,19 +42,32 @@ export async function runParseJob(
     return;
   }
 
-  if (task.status === "completed" || task.status === "reused_artifact") {
-    log.info({ status: task.status }, "Task already terminal, skipping");
+  if (
+    task.status === "completed" ||
+    task.status === "reused_artifact" ||
+    task.status === "cancelled"
+  ) {
+    log.info({ status: task.status }, "Task already terminal or cancelled, skipping");
     return;
   }
 
-  await db
+  const monitor = createTaskCancellationMonitor(taskId);
+
+  const updated = await db
     .update(translationTasks)
     .set({
       status: "parsing",
       attempt: task.attempt + 1,
       updatedAt: new Date(),
     })
-    .where(eq(translationTasks.id, taskId));
+    .where(and(eq(translationTasks.id, taskId), ne(translationTasks.status, "cancelled")))
+    .returning({ id: translationTasks.id });
+
+  if (updated.length === 0) {
+    monitor.stop();
+    await cleanupCancelledTask(taskId, task.tmpR2Key);
+    return;
+  }
 
   try {
     if (!task.tmpR2Key) {
@@ -68,6 +83,10 @@ export async function runParseJob(
     const archiveBytes = await storage.getObjectBytes(task.tmpR2Key);
 
     const { actualSha256, parsed } = await parseArchiveOffThread(archiveBytes, task.targetLang);
+
+    if (await monitor.checkNow()) {
+      throw new TaskCancelledError();
+    }
 
     // Layer-1 re-check with server-verified SHA-256
     const existingBySha = await db
@@ -217,7 +236,11 @@ export async function runParseJob(
     const targetQueue =
       mode === "fast" ? QUEUE_NAMES.MOD_TRANSLATE_FAST : QUEUE_NAMES.MOD_TRANSLATE_AGENT;
 
-    await db
+    if (await monitor.checkNow()) {
+      throw new TaskCancelledError();
+    }
+
+    const queuedRows = await db
       .update(translationTasks)
       .set({
         modVersionId,
@@ -228,7 +251,12 @@ export async function runParseJob(
         progressTotal: totalEntries,
         updatedAt: new Date(),
       })
-      .where(eq(translationTasks.id, taskId));
+      .where(and(eq(translationTasks.id, taskId), ne(translationTasks.status, "cancelled")))
+      .returning({ id: translationTasks.id });
+
+    if (queuedRows.length === 0) {
+      throw new TaskCancelledError();
+    }
 
     await boss.send(
       targetQueue,
@@ -247,6 +275,12 @@ export async function runParseJob(
       "Mod parsed and dispatched to translation queue",
     );
   } catch (err) {
+    if (isTaskCancelledError(err) || monitor.signal.aborted || (await monitor.checkNow())) {
+      log.info("Parse job cancelled by user");
+      await cleanupCancelledTask(taskId, task.tmpR2Key);
+      return;
+    }
+
     const errorCode: ErrorCode =
       err instanceof ArchiveSecurityError ? err.code : ERROR_CODES.INTERNAL_ERROR;
     const errorDetail = err instanceof Error ? err.message : String(err);
@@ -261,7 +295,7 @@ export async function runParseJob(
         errorDetail,
         updatedAt: new Date(),
       })
-      .where(eq(translationTasks.id, taskId));
+      .where(and(eq(translationTasks.id, taskId), ne(translationTasks.status, "cancelled")));
 
     // Do not retry non-retryable security/archive errors
     if (NON_RETRYABLE_ERROR_CODES.has(errorCode)) {
@@ -271,5 +305,7 @@ export async function runParseJob(
       return;
     }
     throw err;
+  } finally {
+    monitor.stop();
   }
 }

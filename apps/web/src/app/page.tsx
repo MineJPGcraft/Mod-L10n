@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Download, Eye, Package, RotateCcw, Search, Upload } from "lucide-react";
 import { LOADER_LABELS, MOD_LOADERS, plazaQuerySchema } from "@mod-l10n/shared";
+import { PackSelectButton } from "@/components/pack-select-button";
 import { Pagination } from "@/components/pagination";
 import { getPlazaStats, queryPlazaArtifacts } from "@/lib/data";
 
@@ -283,23 +284,35 @@ export default async function PlazaHomePage({
                 </div>
 
                 <div
-                  className="flex items-center justify-between gap-2 border-t pt-3.5"
+                  className="flex flex-wrap items-center justify-between gap-2 border-t pt-3.5"
                   style={{ borderColor: "var(--border-subtle)" }}
                 >
                   <span className="text-xs tabular-nums" style={{ color: "var(--text-muted)" }}>
                     {item.downloadCount.toLocaleString()} 次下载
                   </span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <PackSelectButton
+                      compact
+                      item={{
+                        artifactId: item.artifactId,
+                        modId: item.modId,
+                        displayName: item.displayName,
+                        modVersion: item.modVersion,
+                        mcVersion: item.mcVersion,
+                        loader: item.loader,
+                        targetLang: item.targetLang,
+                      }}
+                    />
                     <Link
                       href={`/artifacts/${item.artifactId}`}
-                      className="btn-secondary min-h-9 px-3 py-1 text-xs"
+                      className="btn-secondary min-h-9 px-2.5 py-1 text-xs"
                     >
                       <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>预览</span>
                     </Link>
                     <a
                       href={`/api/artifacts/${item.artifactId}/download`}
-                      className="btn-primary min-h-9 px-3 py-1 text-xs"
+                      className="btn-primary min-h-9 px-2.5 py-1 text-xs"
                     >
                       <Download className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>下载</span>

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { buildResourcePackZip, type LangFormat } from "@mod-l10n/core";
 import {
   getDb,
@@ -12,7 +12,7 @@ import {
   buildArtifactPackKey,
   getR2Storage,
 } from "@mod-l10n/storage";
-import type { FastTranslationResult } from "@mod-l10n/translator";
+import { TaskCancelledError, type FastTranslationResult } from "@mod-l10n/translator";
 
 export interface StoredLangBundle {
   version: 1;
@@ -42,18 +42,28 @@ export async function finalizeTranslationArtifact(params: {
   langFormat: LangFormat;
   iconBytes: Uint8Array | null;
   tmpR2Key: string | null;
+  abortSignal?: AbortSignal;
   result: FastTranslationResult;
 }): Promise<string> {
   const db = getDb();
   const storage = getR2Storage();
 
-  await db
+  if (params.abortSignal?.aborted) {
+    throw new TaskCancelledError();
+  }
+
+  const packagingRows = await db
     .update(translationTasks)
     .set({
       status: "packaging",
       updatedAt: new Date(),
     })
-    .where(eq(translationTasks.id, params.taskId));
+    .where(and(eq(translationTasks.id, params.taskId), ne(translationTasks.status, "cancelled")))
+    .returning({ id: translationTasks.id });
+
+  if (packagingRows.length === 0) {
+    throw new TaskCancelledError();
+  }
 
   const artifactId = randomUUID();
   const langR2Key = buildArtifactLangKey(artifactId, params.targetLang);
@@ -80,6 +90,10 @@ export async function finalizeTranslationArtifact(params: {
     langFormat: params.langFormat,
     iconBytes: params.iconBytes,
   });
+
+  if (params.abortSignal?.aborted) {
+    throw new TaskCancelledError();
+  }
 
   // Upload durable lang JSON and downloadable .zip pack to R2
   await Promise.all([
@@ -139,7 +153,7 @@ export async function finalizeTranslationArtifact(params: {
       errorDetail: null,
       updatedAt: new Date(),
     })
-    .where(eq(translationTasks.id, params.taskId));
+    .where(and(eq(translationTasks.id, params.taskId), ne(translationTasks.status, "cancelled")));
 
   // Best-effort cleanup of checkpoints and temporary uploaded .jar
   await db

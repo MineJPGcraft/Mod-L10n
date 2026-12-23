@@ -119,6 +119,7 @@ CREATE TABLE IF NOT EXISTS "translation_tasks" (
   "artifact_id" uuid REFERENCES "translation_artifacts"("id") ON DELETE SET NULL,
   "status" text DEFAULT 'awaiting_upload' NOT NULL,
   "mode" text DEFAULT 'fast' NOT NULL,
+  "user_prompt" text,
   "progress_done" integer DEFAULT 0 NOT NULL,
   "progress_total" integer DEFAULT 0 NOT NULL,
   "token_used" integer DEFAULT 0 NOT NULL,
@@ -131,6 +132,7 @@ CREATE TABLE IF NOT EXISTS "translation_tasks" (
   "created_at" timestamptz DEFAULT now() NOT NULL,
   "updated_at" timestamptz DEFAULT now() NOT NULL
 );
+ALTER TABLE "translation_tasks" ADD COLUMN IF NOT EXISTS "user_prompt" text;
 CREATE INDEX IF NOT EXISTS "translation_tasks_user_created_idx" ON "translation_tasks" ("user_id", "created_at");
 CREATE INDEX IF NOT EXISTS "translation_tasks_status_updated_idx" ON "translation_tasks" ("status", "updated_at");
 CREATE UNIQUE INDEX IF NOT EXISTS "translation_tasks_active_sha256_uidx"

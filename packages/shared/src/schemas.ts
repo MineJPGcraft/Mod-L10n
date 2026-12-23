@@ -18,6 +18,7 @@ export const prepareTaskRequestSchema = z.object({
   fileSize: z.number().int().positive(),
   sha256: sha256Schema,
   targetLang: z.string().default("zh_cn"),
+  userNotes: z.string().max(400, "补充说明不能超过 400 字").optional(),
 });
 export type PrepareTaskRequest = z.infer<typeof prepareTaskRequestSchema>;
 
@@ -61,6 +62,7 @@ export const taskSnapshotSchema = z.object({
   modelName: z.string().nullable().optional(),
   errorCode: z.string().nullable(),
   errorDetail: z.string().nullable(),
+  userNotes: z.string().nullable().optional(),
   attempt: z.number().int().nonnegative(),
   artifactId: z.string().nullable(),
   modInfo: z
@@ -112,3 +114,13 @@ export const translateJobPayloadSchema = z.object({
   modVersionId: z.string().uuid().optional(),
 });
 export type TranslateJobPayload = z.infer<typeof translateJobPayloadSchema>;
+
+export const mergeArtifactsRequestSchema = z.object({
+  artifactIds: z
+    .array(z.string().uuid("成品 ID 格式不正确"))
+    .min(2, "至少需要选择 2 个模组汉化包才能合并")
+    .max(50, "单次最多合并 50 个模组汉化包"),
+  packName: z.string().trim().max(60, "资源包名称最多 60 字").optional(),
+  targetMcVersion: z.string().trim().max(32).optional(),
+});
+export type MergeArtifactsRequest = z.infer<typeof mergeArtifactsRequestSchema>;

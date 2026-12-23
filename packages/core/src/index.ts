@@ -5,3 +5,4 @@ export * from "./lang";
 export * from "./placeholders";
 export * from "./chunker";
 export * from "./pack";
+export * from "./prompt-guard";

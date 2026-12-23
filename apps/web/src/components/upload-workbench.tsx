@@ -74,9 +74,11 @@ export function UploadWorkbench({ maxSizeMb }: { maxSizeMb: number }) {
   const router = useRouter();
   const fileInputId = useId();
   const helpTextId = useId();
+  const notesInputId = useId();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [userNotes, setUserNotes] = useState("");
   const [dragOver, setDragOver] = useState(false);
   const [stage, setStage] = useState<Stage>("idle");
   const [uploadPercent, setUploadPercent] = useState(0);
@@ -148,6 +150,7 @@ export function UploadWorkbench({ maxSizeMb }: { maxSizeMb: number }) {
           fileSize: selectedFile.size,
           sha256,
           targetLang: "zh_cn",
+          userNotes: userNotes.trim() || undefined,
         }),
       });
 
@@ -257,6 +260,41 @@ export function UploadWorkbench({ maxSizeMb }: { maxSizeMb: number }) {
             className="mt-5 block max-w-full cursor-pointer text-xs sm:text-sm file:me-3 file:cursor-pointer file:rounded-xl file:border file:border-[var(--border-strong)] file:bg-[var(--surface-card)] file:px-4 file:py-2 file:font-semibold file:text-[var(--text-primary)]"
             style={{ color: "var(--text-muted)" }}
           />
+        </div>
+
+        {/* Optional user guidance notes for AI translation */}
+        <div className="mt-5 space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor={notesInputId}
+              className="text-xs font-semibold sm:text-sm"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              补充翻译说明（可选）
+            </label>
+            <span
+              className="text-xs tabular-nums"
+              style={{
+                color: userNotes.length > 300 ? "var(--danger)" : "var(--text-muted)",
+              }}
+            >
+              {userNotes.length} / 300
+            </span>
+          </div>
+          <textarea
+            id={notesInputId}
+            name="userNotes"
+            rows={3}
+            maxLength={300}
+            disabled={isBusy}
+            value={userNotes}
+            onChange={(e) => setUserNotes(e.target.value)}
+            placeholder='例如：本模组偏科幻风格，“Flux”译为“通量”，“Core”译为“核心”，物品名尽量简洁。'
+            className="field-input w-full resize-y rounded-xl px-3.5 py-2.5 text-sm"
+          />
+          <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+            可填写模组背景、专有名词译法或翻译风格，用于辅助 AI 更准确地翻译。
+          </p>
         </div>
 
         {selectedFile && (

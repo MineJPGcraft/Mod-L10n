@@ -1,5 +1,40 @@
 import pLimit from "p-limit";
 
+export class TaskCancelledError extends Error {
+  constructor(message = "任务已取消") {
+    super(message);
+    this.name = "TaskCancelledError";
+  }
+}
+
+export function isTaskCancelledError(err: unknown): boolean {
+  if (err instanceof TaskCancelledError) return true;
+  if (err && typeof err === "object" && "name" in err) {
+    const name = String((err as { name?: unknown }).name);
+    if (name === "TaskCancelledError" || name === "AbortError") return true;
+  }
+  return false;
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new TaskCancelledError());
+  }
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new TaskCancelledError());
+    };
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export interface RateLimiterOptions {
   maxConcurrency: number;
   rpmLimit: number;
@@ -14,7 +49,7 @@ interface UsageSample {
 
 /**
  * In-process LLM rate limiter combining concurrency capping (p-limit)
- * with a sliding-window RPM + TPM budget tracker.
+ * with a sliding-window RPM + TPM budget tracker and AbortSignal support.
  */
 export class LlmRateLimiter {
   private readonly limitConcurrency: ReturnType<typeof pLimit>;
@@ -38,10 +73,16 @@ export class LlmRateLimiter {
     }
   }
 
-  private async reserveBudget(estimatedTokens: number): Promise<UsageSample> {
+  private async reserveBudget(
+    estimatedTokens: number,
+    abortSignal?: AbortSignal,
+  ): Promise<UsageSample> {
     const requestedTokens = Math.max(1, Math.min(estimatedTokens, this.tpmLimit));
 
     while (true) {
+      if (abortSignal?.aborted) {
+        throw new TaskCancelledError();
+      }
       const now = Date.now();
       this.prune(now);
 
@@ -58,26 +99,38 @@ export class LlmRateLimiter {
       const waitMs = oldest
         ? Math.max(50, oldest.timestamp + this.windowMs - now + 25)
         : 200;
-      await new Promise((resolve) => setTimeout(resolve, waitMs));
+      await sleepAbortable(waitMs, abortSignal);
     }
   }
 
   /**
-   * Executes an LLM call while respecting concurrency, RPM, and TPM limits.
-   * Returns both the result and reconciles actual token usage when reported.
+   * Executes an LLM call while respecting concurrency, RPM, TPM limits, and AbortSignal.
    */
   async schedule<T>(
     estimatedTokens: number,
     fn: () => Promise<{ result: T; actualTokens?: number }>,
+    abortSignal?: AbortSignal,
   ): Promise<T> {
+    if (abortSignal?.aborted) {
+      throw new TaskCancelledError();
+    }
+
     return this.limitConcurrency(async () => {
+      if (abortSignal?.aborted) {
+        throw new TaskCancelledError();
+      }
+
       // Serialize budget reservation to avoid concurrent burst overshoots
       let sample!: UsageSample;
       const acquire = this.gateChain.then(async () => {
-        sample = await this.reserveBudget(estimatedTokens);
+        sample = await this.reserveBudget(estimatedTokens, abortSignal);
       });
       this.gateChain = acquire.catch(() => {});
       await acquire;
+
+      if (abortSignal?.aborted) {
+        throw new TaskCancelledError();
+      }
 
       const { result, actualTokens } = await fn();
       if (typeof actualTokens === "number" && actualTokens > 0) {

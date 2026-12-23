@@ -1,4 +1,9 @@
 import { NextResponse } from "next/server";
+import { and, eq, ne } from "drizzle-orm";
+import { getDb, translationArtifacts, translationTasks } from "@mod-l10n/db";
+import { ERROR_CODES, getEnv } from "@mod-l10n/shared";
+import { getR2Storage } from "@mod-l10n/storage";
+import { getCurrentUserWithRole } from "@/lib/admin";
 import { getTaskSnapshot } from "@/lib/data";
 
 export async function GET(
@@ -18,4 +23,97 @@ export async function GET(
       { status: 500 },
     );
   }
+}
+
+export async function DELETE(
+  request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  const { id } = await context.params;
+  const env = getEnv();
+  const currentUser = await getCurrentUserWithRole();
+  const { searchParams } = new URL(request.url);
+  const wantDeleteArtifact = searchParams.get("deleteArtifact") === "true";
+
+  const db = getDb();
+  const [task] = await db
+    .select({
+      id: translationTasks.id,
+      userId: translationTasks.userId,
+      status: translationTasks.status,
+      tmpR2Key: translationTasks.tmpR2Key,
+      artifactId: translationTasks.artifactId,
+    })
+    .from(translationTasks)
+    .where(eq(translationTasks.id, id))
+    .limit(1);
+
+  if (!task) {
+    return NextResponse.json({ message: "任务不存在" }, { status: 404 });
+  }
+
+  const isOwner = Boolean(currentUser && task.userId && currentUser.id === task.userId);
+  const isAdmin = Boolean(currentUser && currentUser.role === "admin" && !currentUser.banned);
+  const isAnonymousAllowed = !task.userId && env.ALLOW_ANONYMOUS_UPLOAD;
+
+  if (!isOwner && !isAdmin && !isAnonymousAllowed) {
+    return NextResponse.json(
+      {
+        errorCode: currentUser ? ERROR_CODES.FORBIDDEN : ERROR_CODES.UNAUTHORIZED,
+        message: currentUser ? "无权删除他人的翻译记录" : "请先登录后再操作",
+      },
+      { status: currentUser ? 403 : 401 },
+    );
+  }
+
+  const storage = getR2Storage();
+  let artifactDeleted = false;
+
+  // Optionally delete the generated public artifact ONLY when this user's completed task produced it
+  if (wantDeleteArtifact && task.status === "completed" && task.artifactId) {
+    const otherCompleted = await db
+      .select({ id: translationTasks.id })
+      .from(translationTasks)
+      .where(
+        and(
+          eq(translationTasks.artifactId, task.artifactId),
+          eq(translationTasks.status, "completed"),
+          ne(translationTasks.id, task.id),
+        ),
+      )
+      .limit(1);
+
+    if (otherCompleted.length === 0 || isAdmin) {
+      const [artifact] = await db
+        .select({
+          id: translationArtifacts.id,
+          langR2Key: translationArtifacts.langR2Key,
+          packR2Key: translationArtifacts.packR2Key,
+        })
+        .from(translationArtifacts)
+        .where(eq(translationArtifacts.id, task.artifactId))
+        .limit(1);
+
+      if (artifact) {
+        await storage.deleteObject(artifact.langR2Key).catch(() => {});
+        if (artifact.packR2Key) {
+          await storage.deleteObject(artifact.packR2Key).catch(() => {});
+        }
+        await db.delete(translationArtifacts).where(eq(translationArtifacts.id, artifact.id));
+        artifactDeleted = true;
+      }
+    }
+  }
+
+  if (task.tmpR2Key) {
+    await storage.deleteObject(task.tmpR2Key).catch(() => {});
+  }
+
+  await db.delete(translationTasks).where(eq(translationTasks.id, id));
+
+  return NextResponse.json({
+    ok: true,
+    deletedId: id,
+    artifactDeleted,
+  });
 }

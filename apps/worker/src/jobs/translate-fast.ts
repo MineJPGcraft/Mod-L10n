@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { parseModArchive } from "@mod-l10n/core";
 import {
   getDb,
@@ -12,8 +12,14 @@ import {
   translateJobPayloadSchema,
 } from "@mod-l10n/shared";
 import { getR2Storage } from "@mod-l10n/storage";
-import { LlmRateLimiter, runFastTranslationPipeline } from "@mod-l10n/translator";
+import {
+  isTaskCancelledError,
+  LlmRateLimiter,
+  runFastTranslationPipeline,
+  TaskCancelledError,
+} from "@mod-l10n/translator";
 import { logger } from "../logger";
+import { cleanupCancelledTask, createTaskCancellationMonitor } from "./cancellation";
 import { finalizeTranslationArtifact } from "./finalize-artifact";
 
 export async function runFastTranslateJob(
@@ -37,7 +43,11 @@ export async function runFastTranslateJob(
     return;
   }
 
-  if (task.status === "completed" || task.status === "reused_artifact") {
+  if (
+    task.status === "completed" ||
+    task.status === "reused_artifact" ||
+    task.status === "cancelled"
+  ) {
     return;
   }
 
@@ -52,7 +62,9 @@ export async function runFastTranslateJob(
     return;
   }
 
-  await db
+  const monitor = createTaskCancellationMonitor(taskId);
+
+  const started = await db
     .update(translationTasks)
     .set({
       status: "translating",
@@ -61,7 +73,14 @@ export async function runFastTranslateJob(
       errorDetail: null,
       updatedAt: new Date(),
     })
-    .where(eq(translationTasks.id, taskId));
+    .where(and(eq(translationTasks.id, taskId), ne(translationTasks.status, "cancelled")))
+    .returning({ id: translationTasks.id });
+
+  if (started.length === 0) {
+    monitor.stop();
+    await cleanupCancelledTask(taskId, task.tmpR2Key);
+    return;
+  }
 
   try {
     const archiveBytes = await storage.getObjectBytes(task.tmpR2Key);
@@ -91,10 +110,15 @@ export async function runFastTranslateJob(
       modId: version.modId,
       mcVersion: version.mcVersion,
       targetLang: task.targetLang,
+      userNotes: task.userPrompt,
+      abortSignal: monitor.signal,
       sourceLangFiles: parsed.sourceLangFiles,
       existingCheckpoints,
       rateLimiter,
       onChunkCompleted: async (progress) => {
+        if (await monitor.checkNow()) {
+          throw new TaskCancelledError();
+        }
         await db
           .insert(translationCheckpoints)
           .values({
@@ -112,7 +136,7 @@ export async function runFastTranslateJob(
             set: { translatedJson: progress.translatedChunk },
           });
 
-        await db
+        const updated = await db
           .update(translationTasks)
           .set({
             progressDone: progress.entriesDone,
@@ -122,9 +146,18 @@ export async function runFastTranslateJob(
             completionTokens: progress.usage.completionTokens,
             updatedAt: new Date(),
           })
-          .where(eq(translationTasks.id, taskId));
+          .where(and(eq(translationTasks.id, taskId), ne(translationTasks.status, "cancelled")))
+          .returning({ id: translationTasks.id });
+
+        if (updated.length === 0) {
+          throw new TaskCancelledError();
+        }
       },
     });
+
+    if (await monitor.checkNow()) {
+      throw new TaskCancelledError();
+    }
 
     const artifactId = await finalizeTranslationArtifact({
       taskId,
@@ -137,6 +170,7 @@ export async function runFastTranslateJob(
       langFormat: version.langFormat === "lang" ? "lang" : "json",
       iconBytes: parsed.metadata?.iconBytes ?? null,
       tmpR2Key: task.tmpR2Key,
+      abortSignal: monitor.signal,
       result,
     });
 
@@ -150,6 +184,12 @@ export async function runFastTranslateJob(
       "Fast translation completed and artifact published",
     );
   } catch (err) {
+    if (isTaskCancelledError(err) || monitor.signal.aborted || (await monitor.checkNow())) {
+      log.info("Fast translation job cancelled by user");
+      await cleanupCancelledTask(taskId, task.tmpR2Key);
+      return;
+    }
+
     const detail = err instanceof Error ? err.message : String(err);
     log.error({ err }, "Fast translation job failed");
     await db
@@ -160,7 +200,9 @@ export async function runFastTranslateJob(
         errorDetail: detail,
         updatedAt: new Date(),
       })
-      .where(eq(translationTasks.id, taskId));
+      .where(and(eq(translationTasks.id, taskId), ne(translationTasks.status, "cancelled")));
     throw err;
+  } finally {
+    monitor.stop();
   }
 }

@@ -726,6 +726,38 @@ details.disclosure-box summary::-webkit-details-marker {
   display: none;
 }
 
+/* Native modal <dialog> styling & scroll containment (Modern Web Guidance) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+dialog.modal-dialog {
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 1.25rem;
+  background-color: var(--surface-card);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-card-hover);
+  inline-size: min(32rem, calc(100dvw - 2rem));
+  max-block-size: calc(100dvh - 2rem);
+  overflow: auto;
+}
+
+dialog.modal-dialog.modal-dialog-wide {
+  inline-size: min(40rem, calc(100dvw - 2rem));
+}
+
+dialog.modal-dialog::backdrop {
+  background: rgb(2 6 23 / 0.56);
+  backdrop-filter: blur(4px);
+}
+
 /* Forced Colors Mode (Windows High Contrast) support */
 @media (forced-colors: active) {
   .surface-card,
@@ -735,7 +767,8 @@ details.disclosure-box summary::-webkit-details-marker {
   .btn-secondary,
   .field-input,
   .table-wrapper,
-  .nav-drawer-sheet {
+  .nav-drawer-sheet,
+  dialog.modal-dialog {
     border: 1px solid CanvasText;
   }
 

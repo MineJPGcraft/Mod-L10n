@@ -3,7 +3,7 @@ import Link from "next/link";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import {
   AlertTriangle,
-  ArrowRight,
+  Ban,
   CheckCircle2,
   Clock,
   ListChecks,
@@ -12,13 +12,15 @@ import {
 import { getDb, modVersions, translationTasks } from "@mod-l10n/db";
 import {
   ACTIVE_TASK_STATUSES,
+  getEnv,
   LOADER_LABELS,
   TASK_STATUS_LABELS,
   type ModLoader,
   type TaskStatus,
 } from "@mod-l10n/shared";
 import { Pagination } from "@/components/pagination";
-import { getServerSession } from "@/lib/auth";
+import { TaskRowActions } from "@/components/task-row-actions";
+import { getCurrentUserWithRole } from "@/lib/admin";
 
 export const metadata: Metadata = {
   title: "我的任务",
@@ -26,12 +28,13 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-type StatusFilter = "all" | "active" | "done" | "failed";
+type StatusFilter = "all" | "active" | "done" | "cancelled" | "failed";
 
 const FILTER_OPTIONS: Array<{ id: StatusFilter; label: string }> = [
   { id: "all", label: "全部" },
   { id: "active", label: "进行中" },
   { id: "done", label: "已完成" },
+  { id: "cancelled", label: "已取消" },
   { id: "failed", label: "失败" },
 ];
 
@@ -45,14 +48,19 @@ export default async function TasksPage({
   const sp = await searchParams;
   const rawFilter = typeof sp.status === "string" ? sp.status : "all";
   const statusFilter: StatusFilter =
-    rawFilter === "active" || rawFilter === "done" || rawFilter === "failed"
+    rawFilter === "active" ||
+    rawFilter === "done" ||
+    rawFilter === "cancelled" ||
+    rawFilter === "failed"
       ? rawFilter
       : "all";
   const rawPage = Number(typeof sp.page === "string" ? sp.page : "1");
   const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
 
-  const session = await getServerSession();
-  const userId = session?.user?.id;
+  const env = getEnv();
+  const currentUser = await getCurrentUserWithRole();
+  const userId = currentUser?.id;
+  const isAdmin = Boolean(currentUser && currentUser.role === "admin" && !currentUser.banned);
 
   let rows: Array<{
     task: typeof translationTasks.$inferSelect;
@@ -73,6 +81,8 @@ export default async function TasksPage({
       conditions.push(inArray(translationTasks.status, [...ACTIVE_TASK_STATUSES]));
     } else if (statusFilter === "done") {
       conditions.push(inArray(translationTasks.status, ["completed", "reused_artifact"]));
+    } else if (statusFilter === "cancelled") {
+      conditions.push(eq(translationTasks.status, "cancelled"));
     } else if (statusFilter === "failed") {
       conditions.push(eq(translationTasks.status, "failed"));
     }
@@ -107,7 +117,9 @@ export default async function TasksPage({
         <div className="space-y-1">
           <h1 className="page-title">我的任务</h1>
           <p className="text-sm" style={{ color: "var(--text-muted)" }}>
-            {userId ? "查看你的模组汉化进度与历史记录" : "最近提交的汉化任务"}
+            {userId
+              ? "管理你的模组汉化任务，可随时取消、删除或勾选多个成品合并打包"
+              : "最近提交的汉化任务，可勾选多个成品合并打包"}
           </p>
         </div>
         <Link href="/upload" className="btn-primary w-full text-sm sm:w-auto">
@@ -127,7 +139,6 @@ export default async function TasksPage({
               href={href}
               aria-current={active ? "page" : undefined}
               className="tab-item no-underline"
-              data-selected={active ? "true" : undefined}
               style={
                 active
                   ? {
@@ -186,13 +197,43 @@ export default async function TasksPage({
             {rows.map(({ task, version }) => {
               const status = task.status as TaskStatus;
               const loader = (version?.loader ?? "unknown") as ModLoader;
+              const isActive = ACTIVE_TASK_STATUSES.includes(status);
               const isSuccess = status === "completed" || status === "reused_artifact";
               const isFailed = status === "failed";
+              const isCancelled = status === "cancelled";
               const statusColor = isFailed
                 ? "var(--danger)"
-                : isSuccess
-                  ? "var(--success)"
-                  : "var(--brand)";
+                : isCancelled
+                  ? "var(--text-muted)"
+                  : isSuccess
+                    ? "var(--success)"
+                    : "var(--brand)";
+
+              const title = version
+                ? `${version.displayName} v${version.modVersion}`
+                : task.fileName;
+
+              const canManage =
+                Boolean(userId && task.userId && userId === task.userId) ||
+                isAdmin ||
+                (!task.userId && env.ALLOW_ANONYMOUS_UPLOAD);
+
+              const ownsGeneratedArtifact = Boolean(
+                canManage && status === "completed" && task.artifactId,
+              );
+
+              const mergeItem =
+                task.artifactId && version
+                  ? {
+                      artifactId: task.artifactId,
+                      modId: version.modId,
+                      displayName: version.displayName,
+                      modVersion: version.modVersion,
+                      mcVersion: version.mcVersion,
+                      loader,
+                      targetLang: task.targetLang,
+                    }
+                  : null;
 
               return (
                 <li
@@ -210,7 +251,8 @@ export default async function TasksPage({
                       >
                         {isSuccess && <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />}
                         {isFailed && <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />}
-                        {!isSuccess && !isFailed && <Clock className="h-3.5 w-3.5" aria-hidden="true" />}
+                        {isCancelled && <Ban className="h-3.5 w-3.5" aria-hidden="true" />}
+                        {isActive && <Clock className="h-3.5 w-3.5" aria-hidden="true" />}
                         <span>{TASK_STATUS_LABELS[status] ?? status}</span>
                       </span>
                       <time
@@ -226,9 +268,7 @@ export default async function TasksPage({
                       </time>
                     </div>
 
-                    <p className="truncate text-base font-bold">
-                      {version ? `${version.displayName} v${version.modVersion}` : task.fileName}
-                    </p>
+                    <p className="truncate text-base font-bold">{title}</p>
 
                     <p className="text-xs sm:text-sm" style={{ color: "var(--text-muted)" }}>
                       {version
@@ -239,15 +279,14 @@ export default async function TasksPage({
                     </p>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-2">
-                    <Link
-                      href={`/tasks/${task.id}`}
-                      className="btn-secondary w-full text-sm sm:w-auto"
-                    >
-                      <span>查看详情</span>
-                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                    </Link>
-                  </div>
+                  <TaskRowActions
+                    taskId={task.id}
+                    title={title}
+                    isActive={isActive}
+                    canManage={canManage}
+                    ownsGeneratedArtifact={ownsGeneratedArtifact}
+                    mergeItem={mergeItem}
+                  />
                 </li>
               );
             })}

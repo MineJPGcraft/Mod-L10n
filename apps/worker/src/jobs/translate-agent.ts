@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { parseModArchive } from "@mod-l10n/core";
 import { getDb, modVersions, translationTasks } from "@mod-l10n/db";
 import {
@@ -8,8 +8,13 @@ import {
   translateJobPayloadSchema,
 } from "@mod-l10n/shared";
 import { getR2Storage } from "@mod-l10n/storage";
-import { runAgentFallbackPipeline } from "@mod-l10n/translator";
+import {
+  isTaskCancelledError,
+  runAgentFallbackPipeline,
+  TaskCancelledError,
+} from "@mod-l10n/translator";
 import { logger } from "../logger";
+import { cleanupCancelledTask, createTaskCancellationMonitor } from "./cancellation";
 import { finalizeTranslationArtifact } from "./finalize-artifact";
 
 export async function runAgentFallbackJob(
@@ -33,7 +38,11 @@ export async function runAgentFallbackJob(
     return;
   }
 
-  if (task.status === "completed" || task.status === "reused_artifact") {
+  if (
+    task.status === "completed" ||
+    task.status === "reused_artifact" ||
+    task.status === "cancelled"
+  ) {
     return;
   }
 
@@ -47,7 +56,9 @@ export async function runAgentFallbackJob(
     return;
   }
 
-  await db
+  const monitor = createTaskCancellationMonitor(taskId);
+
+  const started = await db
     .update(translationTasks)
     .set({
       status: "translating",
@@ -57,7 +68,14 @@ export async function runAgentFallbackJob(
       errorDetail: null,
       updatedAt: new Date(),
     })
-    .where(eq(translationTasks.id, taskId));
+    .where(and(eq(translationTasks.id, taskId), ne(translationTasks.status, "cancelled")))
+    .returning({ id: translationTasks.id });
+
+  if (started.length === 0) {
+    monitor.stop();
+    await cleanupCancelledTask(taskId, task.tmpR2Key);
+    return;
+  }
 
   try {
     const archiveBytes = await storage.getObjectBytes(task.tmpR2Key);
@@ -75,7 +93,12 @@ export async function runAgentFallbackJob(
         archiveBytes,
         initialParse,
         targetLang: task.targetLang,
+        userNotes: task.userPrompt,
+        abortSignal: monitor.signal,
         onProgress: async (done, total) => {
+          if (await monitor.checkNow()) {
+            throw new TaskCancelledError();
+          }
           await db
             .update(translationTasks)
             .set({
@@ -83,7 +106,7 @@ export async function runAgentFallbackJob(
               progressTotal: total,
               updatedAt: new Date(),
             })
-            .where(eq(translationTasks.id, taskId));
+            .where(and(eq(translationTasks.id, taskId), ne(translationTasks.status, "cancelled")));
         },
       }),
       new Promise<never>((_, reject) =>
@@ -93,6 +116,10 @@ export async function runAgentFallbackJob(
         ),
       ),
     ]);
+
+    if (await monitor.checkNow()) {
+      throw new TaskCancelledError();
+    }
 
     const artifactId = await finalizeTranslationArtifact({
       taskId,
@@ -105,11 +132,18 @@ export async function runAgentFallbackJob(
       langFormat: version.langFormat === "lang" ? "lang" : "json",
       iconBytes: initialParse.metadata?.iconBytes ?? null,
       tmpR2Key: task.tmpR2Key,
+      abortSignal: monitor.signal,
       result,
     });
 
     log.info({ artifactId, totalEntries: result.totalEntries }, "Agent fallback translation completed");
   } catch (err) {
+    if (isTaskCancelledError(err) || monitor.signal.aborted || (await monitor.checkNow())) {
+      log.info("Agent fallback job cancelled by user");
+      await cleanupCancelledTask(taskId, task.tmpR2Key);
+      return;
+    }
+
     const detail = err instanceof Error ? err.message : String(err);
     const isTimeout = detail.includes("超时");
     log.error({ err }, "Agent fallback job failed");
@@ -121,6 +155,8 @@ export async function runAgentFallbackJob(
         errorDetail: detail,
         updatedAt: new Date(),
       })
-      .where(eq(translationTasks.id, taskId));
+      .where(and(eq(translationTasks.id, taskId), ne(translationTasks.status, "cancelled")));
+  } finally {
+    monitor.stop();
   }
 }

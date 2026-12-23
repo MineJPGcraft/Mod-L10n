@@ -10,6 +10,7 @@ export const TASK_STATUSES = [
   "packaging",
   "completed",
   "reused_artifact",
+  "cancelled",
   "failed",
 ] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
@@ -26,6 +27,7 @@ export const ACTIVE_TASK_STATUSES: readonly TaskStatus[] = [
 export const TERMINAL_TASK_STATUSES: readonly TaskStatus[] = [
   "completed",
   "reused_artifact",
+  "cancelled",
   "failed",
 ];
 
@@ -66,12 +68,14 @@ export const ERROR_CODES = {
   VALIDATION_FAILED: "VALIDATION_FAILED",
   AGENT_TIMEOUT: "AGENT_TIMEOUT",
   UPLOAD_MISSING: "UPLOAD_MISSING",
+  TASK_CANCELLED: "TASK_CANCELLED",
+  INVALID_USER_NOTES: "INVALID_USER_NOTES",
   UNAUTHORIZED: "UNAUTHORIZED",
   FORBIDDEN: "FORBIDDEN",
   USER_BANNED: "USER_BANNED",
   INTERNAL_ERROR: "INTERNAL_ERROR",
 } as const;
-export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
+export type ErrorCode = (typeof ERROR_CODES)[number extends never ? never : keyof typeof ERROR_CODES];
 
 /** Non-retryable error codes that should immediately fail the job without requeuing */
 export const NON_RETRYABLE_ERROR_CODES: ReadonlySet<ErrorCode> = new Set([
@@ -80,6 +84,7 @@ export const NON_RETRYABLE_ERROR_CODES: ReadonlySet<ErrorCode> = new Set([
   ERROR_CODES.PATH_TRAVERSAL,
   ERROR_CODES.FILE_TOO_LARGE,
   ERROR_CODES.UPLOAD_MISSING,
+  ERROR_CODES.TASK_CANCELLED,
 ]);
 
 export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
@@ -91,6 +96,7 @@ export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
   packaging: "正在打包",
   completed: "已完成",
   reused_artifact: "已有成品",
+  cancelled: "已取消",
   failed: "处理失败",
 };
 

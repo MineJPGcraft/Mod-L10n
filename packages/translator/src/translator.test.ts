@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { estimateBatchTokens, LlmRateLimiter } from "./rate-limiter";
+import { estimateBatchTokens, LlmRateLimiter, TaskCancelledError } from "./rate-limiter";
 import { buildSanitizedSandboxEnv } from "./agent-fallback";
 
 describe("@mod-l10n/translator", () => {
@@ -51,5 +51,20 @@ describe("@mod-l10n/translator", () => {
     else process.env.DATABASE_URL = origDb;
     if (origR2 === undefined) delete process.env.R2_SECRET_ACCESS_KEY;
     else process.env.R2_SECRET_ACCESS_KEY = origR2;
+  });
+
+  it("aborts immediately when AbortSignal is triggered", async () => {
+    const limiter = new LlmRateLimiter({
+      maxConcurrency: 1,
+      rpmLimit: 1,
+      tpmLimit: 1000,
+      windowMs: 10_000,
+    });
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      limiter.schedule(100, async () => ({ result: "ok" }), controller.signal),
+    ).rejects.toBeInstanceOf(TaskCancelledError);
   });
 });

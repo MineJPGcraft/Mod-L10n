@@ -39,13 +39,13 @@ export async function POST(
     await db
       .update(translationTasks)
       .set({
-        status: "failed",
-        errorCode: ERROR_CODES.INTERNAL_ERROR,
+        status: "cancelled",
+        errorCode: ERROR_CODES.TASK_CANCELLED,
         errorDetail: `已由管理员 (${authCheck.admin.email}) 强制终止`,
         updatedAt: new Date(),
       })
       .where(eq(translationTasks.id, id));
-    return NextResponse.json({ ok: true, status: "failed" });
+    return NextResponse.json({ ok: true, status: "cancelled" });
   }
 
   // Retry requires the uploaded tmp file to still exist in R2

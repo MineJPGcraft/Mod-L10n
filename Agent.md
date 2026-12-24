@@ -26,15 +26,15 @@
 5. **代码级翻译校验不可省略**
    - 绝对不要仅依赖 Prompt 保证翻译格式正确。所有 AI 翻译输出（包括常规流程与高级探索模式回收的文件）都必须通过 [placeholders.ts](file:///d:/Data/Repositories/Mod-L10n/packages/core/src/placeholders.ts) 的 `validateTranslationBatch()` 强校验：Key 集合严格一致 + 所有占位符/颜色码/转义符/富文本标签多重集合一致。
    - 校验失败时**只定向重试失败的少数 Key**（最多 2 轮），绝不重翻整批；仍失败则回退保留英文原文并记录 `qualityWarnings`，绝不生成损坏游戏显示的词条。
-6. **两层去重 + 活跃任务并发锁 + 实时协作取消**
+6. **两层去重（跨加载器/MC 版本复用）+ 活跃任务并发锁 + 实时协作取消**
    - 层 1：`mod_versions.source_sha256` UNIQUE 约束，供 `/api/tasks/prepare` 实现浏览器端 SHA-256 秒传（不消耗限额）。
-   - 层 2：`mod_versions` 复合索引 `(loader, mod_id, mod_version, mc_version)`，供 `mod.parse` 在解包后复用元数据相同的已有成品。
+   - 层 2：`mod_versions` 索引 `mod_versions_dedup_mod_version_idx (mod_id, mod_version, lang_format)`，供 `mod.parse` 在解包后按「同 ModID + 同模组版本 + 同语言格式」**跨加载器与跨 Minecraft 版本**复用已有成品（因为同一模组版本的语言文件与加载器/游戏版本无关；下载时再按用户选择的目标 Minecraft 版本动态导出对应 `pack.mcmeta` 资源包）。
    - 并发锁：`translation_tasks` 上的部分唯一索引 `translation_tasks_active_sha256_uidx`（覆盖所有 `ACTIVE_TASK_STATUSES`，不含 `cancelled`）。
    - 实时取消：用户调用 `POST /api/tasks/[id]/cancel` 将任务置为 `cancelled`；Worker 通过 [cancellation.ts](file:///d:/Data/Repositories/Mod-L10n/apps/worker/src/jobs/cancellation.ts) 的 `createTaskCancellationMonitor()`（1200ms 轮询数据库）将 `AbortSignal` 透传至 `LlmRateLimiter.schedule()`、`ToolLoopAgent.generate()` 及外部沙箱子进程，所有状态回写均带 `WHERE status <> 'cancelled'` 防止覆盖终态，并自动清理 `tmp/` 与 checkpoint。
 7. **R2 分层存储与冷包秒级重打包**
    - `tmp/<taskId>.jar`：短期临时文件，任务完成/取消/不可重试失败/Cron 巡检时清理。
    - `langs/<artifactId>/<targetLang>.json`：永久留存结构化 `StoredLangBundle`（同时保存 `sourceNamespaces` 和 `namespaces`），支撑广场双语对照预览、冷包重打包以及多模组合并打包（`POST /api/artifacts/merge`）。
-   - `packs/<artifactId>.zip`：可淘汰的下载缓存；当下载接口 [download/route.ts](file:///d:/Data/Repositories/Mod-L10n/apps/web/src/app/api/artifacts/%5Bid%5D/download/route.ts) 发现 `packR2Key` 为空或对象已过期时，自动调用 `ensureArtifactPackDownloadUrl()` 从 `langs/` 实时重打包回传。
+   - `packs/<artifactId>.zip`：可淘汰的默认下载缓存；当下载接口 [download/route.ts](file:///d:/Data/Repositories/Mod-L10n/apps/web/src/app/api/artifacts/%5Bid%5D/download/route.ts) 未指定 `mcVersion`（或与默认格式等价）时直接复用 `packs/` 缓存（过期则自动重建）；当用户指定不同目标 `?mcVersion=...` 时，由 `resolveArtifactPackDownload()` 直接从永久 `langs/` 毫秒级打包对应 MC 版本的 `pack.mcmeta` 与语言文件流式返回。
 8. **访客隐私隔离、防 CDN 误缓存与东八区时间统一**
    - 未登录访客**严禁**查询或访问任何已登录用户的任务记录（`/tasks` 显示登录引导，`/api/tasks`、`/api/tasks/[id]`、`/api/tasks/[id]/stream`、`/api/quota` 均返回 `401`）；他人已结束/失败/取消的任务仅本人或管理员可见。
    - [proxy.ts](file:///d:/Data/Repositories/Mod-L10n/apps/web/src/proxy.ts) 对所有动态页面与 API 统一输出 `Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0`、`CDN-Cache-Control: no-store`、`Cloudflare-CDN-Cache-Control: no-store` 和 `Vary: Cookie`，防止 Cloudflare/反代缓存导致跨会话数据泄漏。

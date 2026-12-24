@@ -952,10 +952,9 @@ progress.l10n-progress::-moz-progress-bar {
   border-collapse: separate;
   border-spacing: 0;
   text-align: start;
-  --label-2: "游戏版本";
-  --label-3: "加载器";
-  --label-4: "词条与下载";
-  --label-5: "操作";
+  --label-2: "词条数量";
+  --label-3: "累计下载";
+  --label-4: "操作";
 }
 
 .versions-table thead {
@@ -1047,10 +1046,6 @@ progress.l10n-progress::-moz-progress-bar {
 
   .versions-table td:nth-child(4)::before {
     content: var(--label-4);
-  }
-
-  .versions-table td:nth-child(5)::before {
-    content: var(--label-5);
   }
 }
 

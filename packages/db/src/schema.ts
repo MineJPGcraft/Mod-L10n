@@ -122,6 +122,11 @@ export const modVersions = pgTable(
       table.modVersion,
       table.mcVersion,
     ),
+    index("mod_versions_dedup_mod_version_idx").on(
+      table.modId,
+      table.modVersion,
+      table.langFormat,
+    ),
   ],
 );
 

@@ -10,24 +10,12 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { analyzeClientMergeCompatibility, LOADER_LABELS } from "@mod-l10n/shared";
+import {
+  analyzeClientMergeCompatibility,
+  MC_RESOURCE_PACK_TARGETS,
+  resolveDefaultTargetMcVersion,
+} from "@mod-l10n/shared";
 import { usePackBuilder } from "./pack-builder-context";
-
-const PRESET_MC_VERSIONS = [
-  "26.4",
-  "26.1",
-  "1.21.11",
-  "1.21.10",
-  "1.21.4",
-  "1.21.1",
-  "1.20.4",
-  "1.20.1",
-  "1.19.2",
-  "1.18.2",
-  "1.16.5",
-  "1.12.2",
-  "1.7.10",
-];
 
 export function PackBuilderTray() {
   const { items, removeItem, clearItems } = usePackBuilder();
@@ -43,22 +31,20 @@ export function PackBuilderTray() {
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const compat = useMemo(() => analyzeClientMergeCompatibility(items), [items]);
-
-  const mcOptions = useMemo(() => {
-    const merged = new Set<string>([
-      ...compat.distinctMcVersions,
-      compat.recommendedMcVersion,
-      ...PRESET_MC_VERSIONS,
-    ]);
-    return [...merged];
-  }, [compat.distinctMcVersions, compat.recommendedMcVersion]);
+  const recommendedTarget = useMemo(
+    () => resolveDefaultTargetMcVersion(compat.recommendedMcVersion),
+    [compat.recommendedMcVersion],
+  );
 
   // Keep targetMcVersion synced to recommended version when options change
   useEffect(() => {
-    if (!targetMcVersion || !mcOptions.includes(targetMcVersion)) {
-      setTargetMcVersion(compat.recommendedMcVersion);
+    if (
+      !targetMcVersion ||
+      !MC_RESOURCE_PACK_TARGETS.some((t) => t.value === targetMcVersion)
+    ) {
+      setTargetMcVersion(recommendedTarget);
     }
-  }, [compat.recommendedMcVersion, mcOptions, targetMcVersion]);
+  }, [recommendedTarget, targetMcVersion]);
 
   if (items.length === 0) {
     return null;
@@ -291,8 +277,8 @@ export function PackBuilderTray() {
                         v{item.modVersion}
                       </span>
                     </p>
-                    <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                      {LOADER_LABELS[item.loader] ?? item.loader} · MC {item.mcVersion}
+                    <p className="font-mono text-xs" style={{ color: "var(--text-muted)" }}>
+                      {item.modId}
                     </p>
                   </div>
                   <button
@@ -344,9 +330,9 @@ export function PackBuilderTray() {
                 onChange={(e) => setTargetMcVersion(e.target.value)}
                 className="field-input w-full rounded-xl px-3 py-2 text-sm"
               >
-                {mcOptions.map((ver) => (
-                  <option key={ver} value={ver}>
-                    MC {ver}
+                {MC_RESOURCE_PACK_TARGETS.map((target) => (
+                  <option key={target.value} value={target.value}>
+                    {target.label}（{target.formatHint}）
                   </option>
                 ))}
               </select>

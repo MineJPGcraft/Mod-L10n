@@ -1,4 +1,4 @@
-import { and, eq, gte, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gte, ne, sql } from "drizzle-orm";
 import type { PgBoss } from "pg-boss";
 import { ArchiveSecurityError, isReliableModVersion } from "@mod-l10n/core";
 import {
@@ -151,10 +151,15 @@ export async function runParseJob(
       parsed.existingTargetLangFiles[0]?.format ??
       "json";
 
-    // Layer-2 metadata deduplication: same (loader, mod_id, mod_version, mc_version)
+    // Layer-2 metadata deduplication: same (mod_id, mod_version, lang_format),
+    // independent of mod loader or Minecraft version, because mod language files
+    // are tied to the mod release itself and exported to any target MC pack format on download.
     // Skip when modVersion is an unresolved placeholder/default (e.g. "${file.jarVersion}" or "0.0.0")
-    // or mcVersion is "unknown" so distinct mod releases never collide.
-    if (parsed.metadata && isReliableModVersion(modVersion) && mcVersion !== "unknown") {
+    // so distinct mod releases never collide.
+    if (parsed.metadata && isReliableModVersion(modVersion)) {
+      const normalizedModId = modId.trim().toLowerCase();
+      const normalizedModVersion = modVersion.trim().toLowerCase();
+
       const existingByMeta = await db
         .select({
           modVersionId: modVersions.id,
@@ -170,18 +175,25 @@ export async function runParseJob(
         )
         .where(
           and(
-            eq(modVersions.loader, loader),
-            eq(modVersions.modId, modId),
-            eq(modVersions.modVersion, modVersion),
-            eq(modVersions.mcVersion, mcVersion),
+            eq(sql`lower(${modVersions.modId})`, normalizedModId),
+            eq(sql`lower(btrim(${modVersions.modVersion}))`, normalizedModVersion),
+            eq(modVersions.langFormat, langFormat),
           ),
         )
+        .orderBy(desc(translationArtifacts.createdAt))
         .limit(1);
 
       if (existingByMeta[0]) {
         log.info(
-          { artifactId: existingByMeta[0].artifactId, modId, modVersion, mcVersion },
-          "Layer-2 metadata dedup hit; reusing existing translation artifact",
+          {
+            artifactId: existingByMeta[0].artifactId,
+            modId,
+            modVersion,
+            loader,
+            mcVersion,
+            langFormat,
+          },
+          "Layer-2 mod-version dedup hit (cross-loader/MC); reusing existing translation artifact",
         );
         await db
           .update(translationTasks)

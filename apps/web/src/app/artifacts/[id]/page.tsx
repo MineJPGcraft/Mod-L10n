@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronDown, Download, Layers, Package } from "lucide-react";
-import { buildModGroupHref, LOADER_LABELS, type ModLoader } from "@mod-l10n/shared";
+import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronDown, Layers } from "lucide-react";
+import { buildModGroupHref, type ModLoader } from "@mod-l10n/shared";
+import { ArtifactDownloadControl } from "@/components/artifact-download-control";
 import { ArtifactPreviewTable } from "@/components/artifact-preview-table";
-import { PackSelectButton } from "@/components/pack-select-button";
 import { getArtifactDetail } from "@/lib/data";
 
 export const dynamic = "force-dynamic";
@@ -34,6 +34,7 @@ export default async function ArtifactDetailPage({
   }
 
   const loader = detail.version.loader as ModLoader;
+  const langFormat: "json" | "lang" = detail.version.langFormat === "lang" ? "lang" : "json";
   const metaJson = detail.version.metaJson as {
     builtinTranslation?: { extracted?: boolean; reason?: string };
   } | null;
@@ -70,22 +71,13 @@ export default async function ArtifactDetailPage({
           <div className="min-w-0 space-y-2.5">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span
-                className="rounded-md px-2.5 py-0.5 font-semibold"
+                className="rounded-md px-2.5 py-0.5 font-mono font-semibold"
                 style={{
                   backgroundColor: "color-mix(in oklab, var(--brand) 12%, transparent)",
                   color: "var(--brand)",
                 }}
               >
-                {LOADER_LABELS[loader]}
-              </span>
-              <span
-                className="rounded-md px-2.5 py-0.5 font-medium"
-                style={{
-                  backgroundColor: "var(--surface-elevated)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                MC {detail.version.mcVersion}
+                模组版本 v{detail.version.modVersion}
               </span>
               {isBuiltinExtracted && (
                 <span
@@ -111,6 +103,10 @@ export default async function ArtifactDetailPage({
               </span>
             </h1>
 
+            <p className="font-mono text-xs" style={{ color: "var(--text-muted)" }}>
+              ModID: {detail.version.modId}
+            </p>
+
             {detail.mod.description && (
               <p className="max-w-2xl text-sm leading-relaxed" style={{ color: "var(--text-muted)" }}>
                 {detail.mod.description}
@@ -118,38 +114,21 @@ export default async function ArtifactDetailPage({
             )}
           </div>
 
-          <div className="flex shrink-0 flex-col items-stretch gap-2 sm:items-start lg:items-end">
-            <div className="flex flex-wrap gap-2">
-              <PackSelectButton
-                item={{
-                  artifactId: detail.artifact.id,
-                  modId: detail.version.modId,
-                  displayName: detail.version.displayName,
-                  modVersion: detail.version.modVersion,
-                  mcVersion: detail.version.mcVersion,
-                  loader,
-                  targetLang: detail.artifact.targetLang,
-                  langFormat: detail.version.langFormat === "lang" ? "lang" : "json",
-                }}
-              />
-              <a
-                href={`/api/artifacts/${detail.artifact.id}/download`}
-                className="btn-primary text-sm"
-              >
-                <Download className="h-4 w-4" aria-hidden="true" />
-                <span>下载汉化资源包 (.zip)</span>
-              </a>
-            </div>
-            <p
-              className="flex items-center gap-1.5 text-xs"
-              style={{ color: "var(--text-muted)" }}
-            >
-              <Package className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>
-                放入 <code className="font-mono">resourcepacks</code> 文件夹后在游戏内启用
-              </span>
-            </p>
-          </div>
+          <ArtifactDownloadControl
+            artifactId={detail.artifact.id}
+            defaultMcVersion={detail.version.mcVersion}
+            langFormat={langFormat}
+            mergeItem={{
+              artifactId: detail.artifact.id,
+              modId: detail.version.modId,
+              displayName: detail.version.displayName,
+              modVersion: detail.version.modVersion,
+              mcVersion: detail.version.mcVersion,
+              loader,
+              targetLang: detail.artifact.targetLang,
+              langFormat,
+            }}
+          />
         </div>
 
         {isBuiltinExtracted && (

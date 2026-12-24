@@ -1,5 +1,9 @@
 import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
-import { buildResourcePackZip, type LangFormat } from "@mod-l10n/core";
+import {
+  buildResourcePackZip,
+  resolvePackFormatRange,
+  type LangFormat,
+} from "@mod-l10n/core";
 import {
   getDb,
   mods,
@@ -10,6 +14,7 @@ import {
 import {
   compareMcVersionsDesc,
   normalizeModGroupKey,
+  normalizeModVersionKey,
   sortLoaders,
   type ModLoader,
   type ModVersionArtifact,
@@ -244,6 +249,7 @@ export async function queryPlazaModGroups(query: PlazaQuery): Promise<{
       const modIds = [...new Set(rows.map((r) => r.modId))];
       const loaders = sortLoaders(rows.map((r) => r.loader as ModLoader));
       const mcVersions = [...new Set(rows.map((r) => r.mcVersion))].sort(compareMcVersionsDesc);
+      const distinctModVersions = new Set(rows.map((r) => normalizeModVersionKey(r.modVersion)));
       const maxEntryCount = rows.reduce((max, r) => Math.max(max, r.entryCount), 0);
       const totalDownloads = rows.reduce((sum, r) => sum + r.downloadCount, 0);
 
@@ -254,7 +260,7 @@ export async function queryPlazaModGroups(query: PlazaQuery): Promise<{
         description,
         loaders,
         mcVersions,
-        versionCount: rows.length,
+        versionCount: distinctModVersions.size,
         latestModVersion: latest.modVersion,
         latestArtifactId: latest.artifactId,
         maxEntryCount,
@@ -330,46 +336,62 @@ export async function getModGroupDetail(rawGroupKey: string): Promise<ModGroupDe
     rows.find((r) => r.mod.description && r.mod.description.trim().length > 0)?.mod.description ??
     null;
 
-  const versions: ModVersionArtifact[] = rows
-    .map((r) => {
-      const meta = r.version.metaJson as {
-        mcVersionRaw?: string | null;
-        builtinTranslation?: { extracted?: boolean };
-      } | null;
+  const rawVersions: ModVersionArtifact[] = rows.map((r) => {
+    const meta = r.version.metaJson as {
+      mcVersionRaw?: string | null;
+      builtinTranslation?: { extracted?: boolean };
+    } | null;
 
-      return {
-        artifactId: r.artifact.id,
-        modId: r.version.modId,
-        displayName: r.version.displayName.trim(),
-        loader: r.version.loader as ModLoader,
-        modVersion: r.version.modVersion,
-        mcVersion: r.version.mcVersion,
-        mcVersionRaw: meta?.mcVersionRaw ?? null,
-        langFormat: (r.version.langFormat === "lang" ? "lang" : "json") as "lang" | "json",
-        targetLang: r.artifact.targetLang,
-        entryCount: r.artifact.entryCount,
-        qualityStatus: r.artifact.qualityStatus as QualityStatus,
-        qualityWarnings: r.artifact.qualityWarnings,
-        isBuiltinExtracted: Boolean(meta?.builtinTranslation?.extracted),
-        downloadCount: r.artifact.downloadCount,
-        createdAt: r.artifact.createdAt.toISOString(),
-      };
-    })
-    .sort((a, b) => {
-      const mcCmp = compareMcVersionsDesc(a.mcVersion, b.mcVersion);
-      if (mcCmp !== 0) return mcCmp;
-      return b.createdAt.localeCompare(a.createdAt);
-    });
+    return {
+      artifactId: r.artifact.id,
+      modId: r.version.modId,
+      displayName: r.version.displayName.trim(),
+      loader: r.version.loader as ModLoader,
+      modVersion: r.version.modVersion,
+      mcVersion: r.version.mcVersion,
+      mcVersionRaw: meta?.mcVersionRaw ?? null,
+      langFormat: (r.version.langFormat === "lang" ? "lang" : "json") as "lang" | "json",
+      targetLang: r.artifact.targetLang,
+      entryCount: r.artifact.entryCount,
+      qualityStatus: r.artifact.qualityStatus as QualityStatus,
+      qualityWarnings: r.artifact.qualityWarnings,
+      isBuiltinExtracted: Boolean(meta?.builtinTranslation?.extracted),
+      downloadCount: r.artifact.downloadCount,
+      createdAt: r.artifact.createdAt.toISOString(),
+    };
+  });
+
+  // Deduplicate legacy cross-loader / cross-MC uploads that share the same modVersion
+  const byModVersion = new Map<string, ModVersionArtifact>();
+  for (const item of rawVersions) {
+    const verKey = normalizeModVersionKey(item.modVersion);
+    const existing = byModVersion.get(verKey);
+    if (!existing) {
+      byModVersion.set(verKey, { ...item });
+    } else {
+      const mergedDownloads = existing.downloadCount + item.downloadCount;
+      // Prefer the entry with more translated entries (rows are already ordered newest-first)
+      if (item.entryCount > existing.entryCount) {
+        byModVersion.set(verKey, { ...item, downloadCount: mergedDownloads });
+      } else {
+        existing.downloadCount = mergedDownloads;
+      }
+    }
+  }
+
+  const versions = [...byModVersion.values()].sort((a, b) =>
+    b.createdAt.localeCompare(a.createdAt),
+  );
 
   return {
     groupKey: resolvedGroupKey,
     displayName: latest.version.displayName.trim(),
-    modIds: [...new Set(versions.map((v) => v.modId))],
+    modIds: [...new Set(rawVersions.map((v) => v.modId))],
     description,
-    loaders: sortLoaders(versions.map((v) => v.loader)),
-    mcVersions: [...new Set(versions.map((v) => v.mcVersion))].sort(compareMcVersionsDesc),
-    totalDownloads: versions.reduce((sum, v) => sum + v.downloadCount, 0),
-    maxEntryCount: versions.reduce((max, v) => Math.max(max, v.entryCount), 0),
+    loaders: sortLoaders(rawVersions.map((v) => v.loader)),
+    mcVersions: [...new Set(rawVersions.map((v) => v.mcVersion))].sort(compareMcVersionsDesc),
+    totalDownloads: rawVersions.reduce((sum, v) => sum + v.downloadCount, 0),
+    maxEntryCount: rawVersions.reduce((max, v) => Math.max(max, v.entryCount), 0),
     versions,
   };
 }
@@ -556,4 +578,98 @@ export async function ensureArtifactPackDownloadUrl(artifactId: string): Promise
   });
 
   return { downloadUrl: url, fileName, rebuilt };
+}
+
+export type ArtifactDownloadResult =
+  | {
+      kind: "redirect";
+      downloadUrl: string;
+      fileName: string;
+      rebuilt: boolean;
+    }
+  | {
+      kind: "buffer";
+      zipBytes: Uint8Array;
+      fileName: string;
+      targetMcVersion: string;
+    };
+
+/**
+ * Resolves a downloadable resource pack for an artifact, optionally targeting
+ * an arbitrary user-chosen Minecraft client version (`targetMcVersion`).
+ *
+ * When `targetMcVersion` matches the artifact's cached pack format (or is omitted),
+ * reuses the cached R2 `packs/` object via presigned redirect. Otherwise builds the
+ * requested MC format on the fly from the durable `langs/` JSON bundle in milliseconds.
+ */
+export async function resolveArtifactPackDownload(
+  artifactId: string,
+  targetMcVersion?: string | null,
+): Promise<ArtifactDownloadResult> {
+  const cleanedTarget = targetMcVersion?.trim() || "";
+  if (!cleanedTarget) {
+    const cached = await ensureArtifactPackDownloadUrl(artifactId);
+    return { kind: "redirect", ...cached };
+  }
+
+  const detail = await getArtifactDetail(artifactId);
+  if (!detail) {
+    throw new Error("未找到对应的翻译成品");
+  }
+
+  const versionMeta = detail.version.metaJson as { mcVersionRaw?: string | null } | null;
+  const sourceLangFormat: LangFormat = detail.version.langFormat === "lang" ? "lang" : "json";
+  const defaultRange = resolvePackFormatRange({
+    mcVersion: detail.version.mcVersion,
+    mcVersionRaw: versionMeta?.mcVersionRaw ?? null,
+    langFormat: sourceLangFormat,
+  });
+  const requestedRange = resolvePackFormatRange({
+    mcVersion: cleanedTarget,
+  });
+
+  const isEquivalentToDefault =
+    defaultRange.packFormat === requestedRange.packFormat &&
+    defaultRange.minFormat === requestedRange.minFormat &&
+    defaultRange.maxFormat === requestedRange.maxFormat &&
+    sourceLangFormat === requestedRange.recommendedLangFormat;
+
+  if (isEquivalentToDefault) {
+    const cached = await ensureArtifactPackDownloadUrl(artifactId);
+    return { kind: "redirect", ...cached };
+  }
+
+  const db = getDb();
+  const storage = getR2Storage();
+  const rawJson = await storage.getObjectText(detail.artifact.langR2Key);
+  const bundle = JSON.parse(rawJson) as StoredLangBundle;
+
+  const { zipBytes } = buildResourcePackZip({
+    modName: detail.version.displayName,
+    modVersion: detail.version.modVersion,
+    mcVersion: cleanedTarget,
+    targetLang: detail.artifact.targetLang,
+    namespaces: bundle.namespaces,
+  });
+
+  await db
+    .update(translationArtifacts)
+    .set({
+      downloadCount: sql`${translationArtifacts.downloadCount} + 1`,
+      lastDownloadedAt: new Date(),
+      updatedAt: new Date(),
+    })
+    .where(eq(translationArtifacts.id, artifactId));
+
+  const safeModId = detail.version.modId.replace(/[^a-z0-9_.-]/gi, "_");
+  const safeVer = detail.version.modVersion.replace(/[^a-z0-9_.-]/gi, "_");
+  const safeMc = cleanedTarget.replace(/[^a-z0-9_.-]/gi, "_");
+  const fileName = `${safeModId}-${safeVer}-mc${safeMc}-${detail.artifact.targetLang}-pack.zip`;
+
+  return {
+    kind: "buffer",
+    zipBytes,
+    fileName,
+    targetMcVersion: cleanedTarget,
+  };
 }

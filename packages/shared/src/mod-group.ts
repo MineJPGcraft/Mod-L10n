@@ -10,6 +10,13 @@ export function normalizeModGroupKey(displayName: string): string {
 }
 
 /**
+ * Normalizes a mod version string for version-level deduplication and grouping.
+ */
+export function normalizeModVersionKey(modVersion: string): string {
+  return modVersion.trim().toLowerCase();
+}
+
+/**
  * Encodes a canonical mod group key into a safe `/mods/...` URL path.
  * Segments split on `/` are encoded individually so names containing `/`
  * remain routable through Next.js catch-all `[...slug]` even behind proxies

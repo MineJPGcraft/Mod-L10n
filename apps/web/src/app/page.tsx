@@ -7,12 +7,7 @@ import {
   Search,
   Upload,
 } from "lucide-react";
-import {
-  buildModGroupHref,
-  LOADER_LABELS,
-  MOD_LOADERS,
-  plazaQuerySchema,
-} from "@mod-l10n/shared";
+import { buildModGroupHref, plazaQuerySchema } from "@mod-l10n/shared";
 import { Pagination } from "@/components/pagination";
 import { getPlazaStats, queryPlazaModGroups } from "@/lib/data";
 
@@ -26,8 +21,8 @@ export default async function PlazaHomePage({
   const sp = await searchParams;
   const parsedQuery = plazaQuerySchema.parse({
     q: typeof sp.q === "string" ? sp.q : "",
-    loader: typeof sp.loader === "string" ? sp.loader : "all",
-    mcVersion: typeof sp.mcVersion === "string" ? sp.mcVersion : "",
+    loader: "all",
+    mcVersion: "",
     page: typeof sp.page === "string" ? sp.page : "1",
     pageSize: "12",
   });
@@ -37,10 +32,7 @@ export default async function PlazaHomePage({
     getPlazaStats(),
   ]);
 
-  const hasFilters =
-    Boolean(parsedQuery.q) ||
-    parsedQuery.loader !== "all" ||
-    Boolean(parsedQuery.mcVersion);
+  const hasFilters = Boolean(parsedQuery.q);
 
   return (
     <div className="space-y-6 sm:space-y-8">
@@ -72,7 +64,7 @@ export default async function PlazaHomePage({
             </a>
             <h1 className="hero-title">Minecraft 模组汉化资源广场</h1>
             <p className="text-sm sm:text-base" style={{ color: "var(--text-muted)" }}>
-              按模组浏览不同游戏版本与加载器的简体中文资源包，或上传本地{" "}
+              按模组浏览简体中文汉化包，进入后选择模组版本与你的游戏版本即可导出适配资源包（与加载器无关）；或上传本地{" "}
               <code
                 className="rounded px-1.5 py-0.5 font-mono text-xs sm:text-sm"
                 style={{
@@ -82,7 +74,7 @@ export default async function PlazaHomePage({
               >
                 .jar
               </code>{" "}
-              模组文件自动生成。
+              自动生成。
             </p>
           </div>
 
@@ -133,20 +125,20 @@ export default async function PlazaHomePage({
         </dl>
       </section>
 
-      {/* Search & Filter */}
+      {/* Search */}
       <search>
         <form
           action="/"
           method="GET"
-          className="surface-card grid gap-3 rounded-2xl p-4 sm:grid-cols-12"
+          className="surface-card flex flex-col gap-3 rounded-2xl p-4 sm:flex-row sm:items-end"
         >
-          <div className="sm:col-span-5">
+          <div className="min-w-0 flex-1">
             <label
               htmlFor="plaza-q"
               className="mb-1 block text-xs font-semibold"
               style={{ color: "var(--text-muted)" }}
             >
-              关键词
+              搜索模组
             </label>
             <div className="relative">
               <Search
@@ -159,7 +151,7 @@ export default async function PlazaHomePage({
                 name="q"
                 type="search"
                 defaultValue={parsedQuery.q}
-                placeholder="模组名称或 ModID，如 Sodium、Create…"
+                placeholder="输入模组名称、ModID 或简介关键词，如 Sodium、Create…"
                 autoCorrect="off"
                 autoCapitalize="none"
                 spellCheck={false}
@@ -168,62 +160,16 @@ export default async function PlazaHomePage({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 sm:col-span-5">
-            <div>
-              <label
-                htmlFor="plaza-loader"
-                className="mb-1 block text-xs font-semibold"
-                style={{ color: "var(--text-muted)" }}
-              >
-                加载器
-              </label>
-              <select
-                id="plaza-loader"
-                name="loader"
-                defaultValue={parsedQuery.loader}
-                className="field-input w-full rounded-xl px-3 py-2"
-              >
-                <option value="all">全部</option>
-                {MOD_LOADERS.map((loader) => (
-                  <option key={loader} value={loader}>
-                    {LOADER_LABELS[loader]}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label
-                htmlFor="plaza-mc"
-                className="mb-1 block text-xs font-semibold"
-                style={{ color: "var(--text-muted)" }}
-              >
-                游戏版本
-              </label>
-              <input
-                id="plaza-mc"
-                name="mcVersion"
-                type="text"
-                defaultValue={parsedQuery.mcVersion}
-                placeholder="如 1.21.1"
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                className="field-input w-full rounded-xl px-3 py-2"
-              />
-            </div>
-          </div>
-
-          <div className="flex items-end gap-2 sm:col-span-2">
-            <button type="submit" className="btn-primary flex-1 text-sm">
-              筛选
+          <div className="flex items-center gap-2 sm:shrink-0">
+            <button type="submit" className="btn-primary flex-1 px-6 text-sm sm:flex-none">
+              搜索
             </button>
             {hasFilters && (
               <Link
                 href="/"
-                aria-label="重置筛选条件"
-                title="重置筛选条件"
-                className="btn-secondary px-2.5"
+                aria-label="重置搜索条件"
+                title="重置搜索条件"
+                className="btn-secondary px-3"
               >
                 <RotateCcw className="h-4 w-4" aria-hidden="true" />
               </Link>
@@ -260,13 +206,13 @@ export default async function PlazaHomePage({
           </h2>
           <p className="mt-1.5 max-w-md text-sm" style={{ color: "var(--text-muted)" }}>
             {hasFilters
-              ? "可以尝试更换关键词或放宽版本筛选条件。"
+              ? "可以尝试更换关键词，或直接上传该模组的 .jar 文件生成汉化。"
               : "上传任意模组 .jar 文件，生成完成后将自动展示在这里。"}
           </p>
           <div className="mt-5 flex flex-wrap justify-center gap-2.5">
             {hasFilters && (
               <Link href="/" className="btn-secondary text-sm">
-                查看全部资源
+                查看全部模组
               </Link>
             )}
             <Link href="/upload" className="btn-primary text-sm">
@@ -279,30 +225,22 @@ export default async function PlazaHomePage({
         <>
           <ul className="plaza-grid" role="list">
             {plaza.items.map((mod) => {
-              const modHref = buildModGroupHref(mod.groupKey, {
-                loader: parsedQuery.loader,
-                mcVersion: parsedQuery.mcVersion,
-              });
-              const visibleMcVersions = mod.mcVersions.slice(0, 4);
-              const extraMcCount = mod.mcVersions.length - visibleMcVersions.length;
+              const modHref = buildModGroupHref(mod.groupKey);
 
               return (
                 <li key={mod.groupKey}>
                   <article className="plaza-card h-full">
                     <header className="flex flex-wrap items-center gap-1.5 text-xs">
-                      {mod.loaders.map((loader) => (
-                        <span
-                          key={loader}
-                          className="rounded-md px-2 py-0.5 font-semibold"
-                          style={{
-                            backgroundColor:
-                              "color-mix(in oklab, var(--brand) 12%, transparent)",
-                            color: "var(--brand)",
-                          }}
-                        >
-                          {LOADER_LABELS[loader]}
-                        </span>
-                      ))}
+                      <span
+                        className="rounded-md px-2 py-0.5 font-mono font-semibold"
+                        style={{
+                          backgroundColor:
+                            "color-mix(in oklab, var(--brand) 12%, transparent)",
+                          color: "var(--brand)",
+                        }}
+                      >
+                        v{mod.latestModVersion}
+                      </span>
                       <span
                         className="ms-auto rounded-md px-2 py-0.5 font-semibold tabular-nums"
                         style={{
@@ -310,11 +248,11 @@ export default async function PlazaHomePage({
                           color: "var(--text-secondary)",
                         }}
                       >
-                        {mod.versionCount} 个版本
+                        {mod.versionCount} 个模组版本
                       </span>
                     </header>
 
-                    <div className="min-w-0 space-y-2">
+                    <div className="min-w-0 space-y-1.5">
                       <h2 className="text-base font-bold leading-snug">
                         <Link
                           href={modHref}
@@ -325,31 +263,11 @@ export default async function PlazaHomePage({
                         </Link>
                       </h2>
 
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                        {visibleMcVersions.map((mc) => (
-                          <span
-                            key={mc}
-                            className="rounded-md px-2 py-0.5 font-medium"
-                            style={{
-                              backgroundColor: "var(--surface-elevated)",
-                              color: "var(--text-secondary)",
-                            }}
-                          >
-                            MC {mc}
-                          </span>
-                        ))}
-                        {extraMcCount > 0 && (
-                          <span
-                            className="rounded-md px-1.5 py-0.5 font-medium tabular-nums"
-                            style={{
-                              backgroundColor: "var(--surface-elevated)",
-                              color: "var(--text-muted)",
-                            }}
-                          >
-                            +{extraMcCount}
-                          </span>
-                        )}
-                      </div>
+                      {mod.modIds.length > 0 && (
+                        <p className="font-mono text-xs" style={{ color: "var(--text-muted)" }}>
+                          {mod.modIds[0]}
+                        </p>
+                      )}
 
                       {mod.description && (
                         <p
@@ -389,11 +307,7 @@ export default async function PlazaHomePage({
             pageSize={plaza.pageSize}
             total={plaza.total}
             basePath="/"
-            query={{
-              q: parsedQuery.q,
-              loader: parsedQuery.loader,
-              mcVersion: parsedQuery.mcVersion,
-            }}
+            query={{ q: parsedQuery.q }}
             ariaLabel="资源广场分页"
           />
         </>

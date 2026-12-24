@@ -1,4 +1,4 @@
-import { LOADER_LABELS, type ModLoader } from "./enums";
+import type { ModLoader } from "./enums";
 
 export interface PackMergeItem {
   artifactId: string;
@@ -77,8 +77,6 @@ export function analyzeClientMergeCompatibility(
   const langSet = new Set<string>();
   const modCounts = new Map<string, number>();
   const legacyFlags = new Set<boolean>();
-  const legacyCasingBuckets = new Set<"pre111" | "111_112">();
-  const minMaxFlags = new Set<boolean>();
   let legacyLangCount = 0;
 
   for (const item of items) {
@@ -94,11 +92,9 @@ export function analyzeClientMergeCompatibility(
     }
     if (isLegacy) {
       legacyLangCount += 1;
-      legacyCasingBuckets.add(hasKnownMc && fmt.isPre111Lang ? "pre111" : "111_112");
     }
     if (hasKnownMc) {
       mcSet.add(mc);
-      minMaxFlags.add(fmt.usesMinMax);
     }
     langSet.add((item.targetLang ?? "zh_cn").toLowerCase());
     const key = item.modId.toLowerCase();
@@ -108,48 +104,22 @@ export function analyzeClientMergeCompatibility(
   const distinctLoaders = [...loaderSet];
   const distinctMcVersions = [...mcSet].sort(compareMcDesc);
 
-  if (distinctLoaders.length > 1) {
-    const names = distinctLoaders.map((l) => LOADER_LABELS[l] ?? l).join("、");
-    warnings.push({
-      code: "mixed_loaders",
-      severity: "warning",
-      title: "混选了不同加载器的模组",
-      detail: `当前同时包含 ${names} 的翻译。同一个整合包通常只使用一种加载器，混拼可能导致部分译文无用或无法匹配。`,
-    });
-  }
-
   if (legacyFlags.size > 1) {
     warnings.push({
       code: "format_mismatch",
       severity: "warning",
-      title: "旧版与新版语言格式不兼容",
+      title: "旧版与新版语言格式差异",
       detail:
-        "同时选择了 1.12.2 及以下（.lang 格式）与 1.13+（.json 格式）模组，合并包只能按所选目标版本生成一种格式。",
-    });
-  } else if (legacyCasingBuckets.size > 1) {
-    warnings.push({
-      code: "format_mismatch",
-      severity: "warning",
-      title: "旧版语言文件名大小写规则不同",
-      detail:
-        "MC 1.7–1.10 使用 zh_CN.lang，而 1.11–1.12.2 要求全小写 zh_cn.lang，请在下方选择你实际游玩的目标 MC 版本。",
-    });
-  } else if (minMaxFlags.size > 1) {
-    warnings.push({
-      code: "format_mismatch",
-      severity: "warning",
-      title: "资源包版本跨度较大",
-      detail:
-        "同时包含 MC 1.21.9+ / 26.x 与更早期版本，pack.mcmeta 格式不同，请在下方选好你实际游玩的目标版本。",
+        "同时选择了 1.12.2 及以下（.lang）与 1.13+（.json）模组，合并包将按下方目标游戏版本统一导出格式，请确认词条键名适用于你的游戏版本。",
     });
   }
 
-  if (distinctMcVersions.length > 1) {
+  if (distinctMcVersions.length > 1 && legacyFlags.size <= 1) {
     warnings.push({
       code: "mixed_mc_versions",
       severity: "caution",
-      title: "选择了多个 Minecraft 版本",
-      detail: `包含 MC ${distinctMcVersions.join("、")}。不同版本的词条键名可能有变化，建议确认后再使用。`,
+      title: "所选模组来自多个游戏版本",
+      detail: `原始来源涉及 MC ${distinctMcVersions.join("、")}。资源包会按下方选择的目标游戏版本统一生成格式，如词条键名兼容即可正常使用。`,
     });
   }
 

@@ -4,8 +4,13 @@ import {
   compareMcVersionsDesc,
   decodeModGroupSlug,
   normalizeModGroupKey,
+  normalizeModVersionKey,
   sortLoaders,
 } from "./mod-group";
+import {
+  MC_RESOURCE_PACK_TARGETS,
+  resolveDefaultTargetMcVersion,
+} from "./pack-targets";
 
 describe("mod-group helpers", () => {
   it("normalizes whitespace and case consistently", () => {
@@ -55,5 +60,20 @@ describe("mod-group helpers", () => {
       "neoforge",
       "forge",
     ]);
+  });
+
+  it("normalizes mod versions and resolves target resource pack versions cleanly", () => {
+    expect(normalizeModVersionKey("  0.9.4+MC26.4 ")).toBe("0.9.4+mc26.4");
+    expect(resolveDefaultTargetMcVersion("26.4")).toBe("26.4");
+    expect(resolveDefaultTargetMcVersion("1.21.0")).toBe("1.21.1");
+    expect(resolveDefaultTargetMcVersion("1.21.9")).toBe("1.21.10");
+    expect(resolveDefaultTargetMcVersion("1.16.4")).toBe("1.16.5");
+    expect(resolveDefaultTargetMcVersion("1.12.2")).toBe("1.12.2");
+    expect(resolveDefaultTargetMcVersion("1.7.10")).toBe("1.7.10");
+    expect(resolveDefaultTargetMcVersion("unknown", "lang")).toBe("1.12.2");
+    expect(resolveDefaultTargetMcVersion("unknown", "json")).toBe("1.21.1");
+
+    const allValues = new Set(MC_RESOURCE_PACK_TARGETS.map((t) => t.value));
+    expect(allValues.size).toBe(MC_RESOURCE_PACK_TARGETS.length);
   });
 });

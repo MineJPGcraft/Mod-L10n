@@ -3,6 +3,7 @@ import { parse as parseToml } from "smol-toml";
 import type { ModLoader } from "@mod-l10n/shared";
 import { safeSelectiveUnzip, type JarManifestInspection } from "./archive";
 import { parseLangFile, type LangFormat } from "./lang";
+import { shouldSkipTranslation } from "./placeholders";
 
 export interface ExtractedModMetadata {
   loader: ModLoader;
@@ -25,10 +26,42 @@ export interface ExtractedLangFile {
   entries: Record<string, string>;
 }
 
+export type ArchiveDetectedKind =
+  | "mod"
+  | "resource_pack"
+  | "shader_pack"
+  | "modpack"
+  | "server_plugin"
+  | "non_mod_jar"
+  | "unknown_archive";
+
+export interface ModArchiveValidation {
+  isModArchive: boolean;
+  detectedKind: ArchiveDetectedKind;
+  hasTranslatableContent: boolean;
+  reason: string | null;
+}
+
+export interface BuiltinTranslationEvaluation {
+  isValid: boolean;
+  targetLang: string;
+  entryCount: number;
+  sourceTranslatableCount: number;
+  matchedCount: number;
+  cjkCount: number;
+  coverageRatio: number;
+  cjkRatio: number;
+  sourceNamespaces: Record<string, Record<string, string>>;
+  namespaces: Record<string, Record<string, string>>;
+  reason: string;
+}
+
 export interface ParsedModArchive {
   metadata: ExtractedModMetadata | null;
   sourceLangFiles: ExtractedLangFile[];
   existingTargetLangFiles: ExtractedLangFile[];
+  builtinTranslation: BuiltinTranslationEvaluation | null;
+  modValidation: ModArchiveValidation;
   manifest: JarManifestInspection;
   needsAgentFallback: boolean;
   fallbackReasons: string[];
@@ -40,9 +73,31 @@ const METADATA_CANDIDATE_PATHS = new Set([
   "fabric.mod.json",
   "quilt.mod.json",
   "mcmod.info",
+  "META-INF/MANIFEST.MF",
+]);
+
+const EXTRA_MOD_METADATA_PATHS = new Set([
+  "litemod.json",
+  "riftmod.json",
+  "META-INF/jarjar/metadata.json",
+  "META-INF/accesstransformer.cfg",
+  "META-INF/fml_cache_annotation.json",
+]);
+
+const SERVER_PLUGIN_MARKERS = new Set([
+  "plugin.yml",
+  "paper-plugin.yml",
+  "bungee.yml",
+  "velocity-plugin.json",
 ]);
 
 const LANG_FILE_REGEX = /^assets\/([^/]+)\/lang\/([a-z0-9_-]+)\.(json|lang)$/i;
+const ANY_LANG_LIKE_FILE_REGEX =
+  /(?:^|\/)lang\/[^/]+\.(?:json|lang|properties|ya?ml|toml)$/i;
+const MIXIN_CONFIG_REGEX = /(?:^|\/)(?:mixins\.[^/]+|[^/]+\.mixins|[^/]+-refmap)\.json$/i;
+const HAS_CJK_REGEX = /[\u4e00-\u9fff\u3400-\u4dbf]/;
+const MOD_MANIFEST_MARKER_REGEX =
+  /^(?:FMLCorePlugin|FMLModType|TweakClass|Fabric-Loom-Version|MixinConfigs|ModType|NeoForge)/im;
 
 /**
  * Extracts a clean primary Minecraft version string (e.g. "1.21.1", "1.21.10", "26.1")
@@ -241,8 +296,300 @@ function parseLegacyMcmodInfo(jsonText: string): ExtractedModMetadata | null {
 }
 
 /**
+ * Evaluates whether a mod's built-in target language files (e.g. zh_cn.json / zh_CN.lang)
+ * represent a valid, substantially complete translation that can be extracted directly
+ * without calling an AI model.
+ */
+export function evaluateExistingTargetTranslation(
+  sourceLangFiles: ExtractedLangFile[],
+  existingTargetLangFiles: ExtractedLangFile[],
+  targetLang = "zh_cn",
+): BuiltinTranslationEvaluation | null {
+  if (existingTargetLangFiles.length === 0) {
+    return null;
+  }
+
+  const normalizedTarget = targetLang.toLowerCase();
+  const requiresCjk = normalizedTarget.startsWith("zh");
+
+  const sourceNamespaces: Record<string, Record<string, string>> = {};
+  for (const lf of sourceLangFiles) {
+    sourceNamespaces[lf.namespace] = {
+      ...(sourceNamespaces[lf.namespace] ?? {}),
+      ...lf.entries,
+    };
+  }
+
+  const rawTargetNamespaces: Record<string, Record<string, string>> = {};
+  for (const lf of existingTargetLangFiles) {
+    const existing = rawTargetNamespaces[lf.namespace] ?? {};
+    for (const [k, v] of Object.entries(lf.entries)) {
+      if (typeof v === "string" && v.trim().length > 0) {
+        existing[k] = v;
+      }
+    }
+    if (Object.keys(existing).length > 0) {
+      rawTargetNamespaces[lf.namespace] = existing;
+    }
+  }
+
+  const rawTargetTotal = Object.values(rawTargetNamespaces).reduce(
+    (sum, map) => sum + Object.keys(map).length,
+    0,
+  );
+  if (rawTargetTotal === 0) {
+    return {
+      isValid: false,
+      targetLang: normalizedTarget,
+      entryCount: 0,
+      sourceTranslatableCount: 0,
+      matchedCount: 0,
+      cjkCount: 0,
+      coverageRatio: 0,
+      cjkRatio: 0,
+      sourceNamespaces,
+      namespaces: {},
+      reason: "内置目标语言文件为空",
+    };
+  }
+
+  let sourceTranslatableCount = 0;
+  let matchedCount = 0;
+  let cjkCount = 0;
+
+  for (const [ns, entries] of Object.entries(sourceNamespaces)) {
+    const targetMap = rawTargetNamespaces[ns];
+    for (const [key, srcVal] of Object.entries(entries)) {
+      if (shouldSkipTranslation(srcVal)) {
+        continue;
+      }
+      sourceTranslatableCount += 1;
+      const targetVal = targetMap?.[key];
+      if (typeof targetVal === "string" && targetVal.trim().length > 0) {
+        matchedCount += 1;
+        if (!requiresCjk || HAS_CJK_REGEX.test(targetVal)) {
+          cjkCount += 1;
+        }
+      }
+    }
+  }
+
+  // Case 1: Source en_us exists with translatable entries -> verify coverage & CJK ratio
+  if (sourceTranslatableCount > 0) {
+    const coverageRatio = matchedCount / sourceTranslatableCount;
+    const cjkRatio = matchedCount > 0 ? cjkCount / matchedCount : 0;
+    const isValid = coverageRatio >= 0.8 && cjkCount >= 1 && (!requiresCjk || cjkRatio >= 0.5);
+
+    const mergedNamespaces: Record<string, Record<string, string>> = {};
+    const allNamespaces = new Set([
+      ...Object.keys(sourceNamespaces),
+      ...Object.keys(rawTargetNamespaces),
+    ]);
+    let entryCount = 0;
+    for (const ns of allNamespaces) {
+      const merged = {
+        ...(sourceNamespaces[ns] ?? {}),
+        ...(rawTargetNamespaces[ns] ?? {}),
+      };
+      if (Object.keys(merged).length > 0) {
+        mergedNamespaces[ns] = merged;
+        entryCount += Object.keys(merged).length;
+      }
+    }
+
+    const reason = isValid
+      ? `检测到有效内置中文翻译（覆盖率 ${Math.round(coverageRatio * 100)}%，含中文词条 ${cjkCount} 条）`
+      : coverageRatio < 0.8
+        ? `内置中文覆盖率不足（${Math.round(coverageRatio * 100)}% < 80%），将继续 AI 汉化`
+        : `内置中文未包含足够有效中文译文（中文占比 ${Math.round(cjkRatio * 100)}%），将继续 AI 汉化`;
+
+    return {
+      isValid,
+      targetLang: normalizedTarget,
+      entryCount,
+      sourceTranslatableCount,
+      matchedCount,
+      cjkCount,
+      coverageRatio,
+      cjkRatio,
+      sourceNamespaces,
+      namespaces: mergedNamespaces,
+      reason,
+    };
+  }
+
+  // Case 2: No translatable en_us entries (e.g. Chinese-author mod shipping only zh_cn)
+  let onlyTargetMatched = 0;
+  let onlyTargetCjk = 0;
+  for (const entries of Object.values(rawTargetNamespaces)) {
+    for (const val of Object.values(entries)) {
+      if (shouldSkipTranslation(val)) continue;
+      onlyTargetMatched += 1;
+      if (!requiresCjk || HAS_CJK_REGEX.test(val)) {
+        onlyTargetCjk += 1;
+      }
+    }
+  }
+
+  const cjkRatio = onlyTargetMatched > 0 ? onlyTargetCjk / onlyTargetMatched : 0;
+  const isValid =
+    onlyTargetMatched >= 1 && onlyTargetCjk >= 1 && (!requiresCjk || cjkRatio >= 0.5);
+  const fallbackSourceNamespaces =
+    Object.keys(sourceNamespaces).length > 0 ? sourceNamespaces : rawTargetNamespaces;
+
+  return {
+    isValid,
+    targetLang: normalizedTarget,
+    entryCount: rawTargetTotal,
+    sourceTranslatableCount: 0,
+    matchedCount: onlyTargetMatched,
+    cjkCount: onlyTargetCjk,
+    coverageRatio: isValid ? 1 : 0,
+    cjkRatio,
+    sourceNamespaces: fallbackSourceNamespaces,
+    namespaces: rawTargetNamespaces,
+    reason: isValid
+      ? `检测到模组已内置有效简体中文翻译（共 ${rawTargetTotal} 条词条）`
+      : "内置中文文件不包含有效中文译文",
+  };
+}
+
+function classifyModArchive(params: {
+  metadata: ExtractedModMetadata | null;
+  manifest: JarManifestInspection;
+  manifestMfText: string | null;
+  sourceLangFiles: ExtractedLangFile[];
+  existingTargetLangFiles: ExtractedLangFile[];
+  brokenSourceLangFileCount: number;
+}): ModArchiveValidation {
+  const {
+    metadata,
+    manifest,
+    manifestMfText,
+    sourceLangFiles,
+    existingTargetLangFiles,
+    brokenSourceLangFileCount,
+  } = params;
+
+  const entrySet = new Set(manifest.entryNames);
+  const lowerEntries = manifest.entryNames.map((n) => n.toLowerCase());
+
+  const hasClassFiles = lowerEntries.some((n) => n.endsWith(".class"));
+  const hasStandardMetaFile =
+    metadata !== null ||
+    manifest.entryNames.some(
+      (n) => METADATA_CANDIDATE_PATHS.has(n) && n !== "META-INF/MANIFEST.MF",
+    );
+  const hasExtraModMarker =
+    manifest.nestedJars.length > 0 ||
+    manifest.entryNames.some((n) => EXTRA_MOD_METADATA_PATHS.has(n) || MIXIN_CONFIG_REGEX.test(n)) ||
+    Boolean(manifestMfText && MOD_MANIFEST_MARKER_REGEX.test(manifestMfText));
+
+  const hasAnyStandardAssetsLang = manifest.entryNames.some((n) => LANG_FILE_REGEX.test(n));
+  const hasAnyLangLikeFile = manifest.entryNames.some((n) => ANY_LANG_LIKE_FILE_REGEX.test(n));
+
+  const hasTranslatableContent =
+    sourceLangFiles.some((lf) => Object.keys(lf.entries).length > 0) ||
+    existingTargetLangFiles.some((lf) => Object.keys(lf.entries).length > 0) ||
+    brokenSourceLangFileCount > 0 ||
+    manifest.nestedJars.length > 0 ||
+    manifest.nonStandardLocalizationPaths.length > 0 ||
+    hasAnyStandardAssetsLang ||
+    hasAnyLangLikeFile;
+
+  // 1. Definitive Minecraft Mod indicators
+  if (hasStandardMetaFile || hasExtraModMarker) {
+    return {
+      isModArchive: true,
+      detectedKind: "mod",
+      hasTranslatableContent,
+      reason: null,
+    };
+  }
+
+  // 2. Legacy / minimal mod without metadata descriptor: must have Java .class files AND MC assets/lang
+  if (hasClassFiles && (hasAnyStandardAssetsLang || manifest.nonStandardLocalizationPaths.length > 0)) {
+    return {
+      isModArchive: true,
+      detectedKind: "mod",
+      hasTranslatableContent,
+      reason: null,
+    };
+  }
+
+  // 3. Identify common non-mod Minecraft / generic archives to give clear user feedback
+  const isModpack =
+    entrySet.has("modrinth.index.json") ||
+    (entrySet.has("manifest.json") &&
+      lowerEntries.some((n) => n.startsWith("overrides/") || n === "modlist.html"));
+  if (isModpack) {
+    return {
+      isModArchive: false,
+      detectedKind: "modpack",
+      hasTranslatableContent: false,
+      reason: "检测到上传的是整合包压缩文件而非单个模组，请解压后上传具体的模组 .jar 文件",
+    };
+  }
+
+  const isServerPlugin = lowerEntries.some((n) => SERVER_PLUGIN_MARKERS.has(n));
+  if (isServerPlugin) {
+    return {
+      isModArchive: false,
+      detectedKind: "server_plugin",
+      hasTranslatableContent: false,
+      reason: "检测到上传的是服务端插件（如 Spigot/Paper/Velocity 插件），并非客户端模组，不支持打包为客户端资源包",
+    };
+  }
+
+  const hasPackMcmeta = lowerEntries.some(
+    (n) => n === "pack.mcmeta" || /^[^/]+\/pack\.mcmeta$/.test(n),
+  );
+  if (hasPackMcmeta && !hasClassFiles) {
+    return {
+      isModArchive: false,
+      detectedKind: "resource_pack",
+      hasTranslatableContent: false,
+      reason: "检测到上传的是 Minecraft 资源包或数据包（含 pack.mcmeta 但不含模组代码与元数据），请上传模组 .jar 文件",
+    };
+  }
+
+  const isShaderPack =
+    !hasClassFiles &&
+    lowerEntries.some(
+      (n) =>
+        /(?:^|\/)shaders\/.+\.(?:fsh|vsh|gsh|csh|glsl|properties)$/.test(n) ||
+        /(?:^|\/)shaders\.properties$/.test(n),
+    );
+  if (isShaderPack) {
+    return {
+      isModArchive: false,
+      detectedKind: "shader_pack",
+      hasTranslatableContent: false,
+      reason: "检测到上传的是 Minecraft 光影包而非模组文件，请上传模组 .jar 文件",
+    };
+  }
+
+  if (hasClassFiles) {
+    return {
+      isModArchive: false,
+      detectedKind: "non_mod_jar",
+      hasTranslatableContent: false,
+      reason: "该 JAR 文件未包含 Minecraft 模组元数据或语言资源，看起来是普通 Java 库而非 Minecraft 模组",
+    };
+  }
+
+  return {
+    isModArchive: false,
+    detectedKind: "unknown_archive",
+    hasTranslatableContent: false,
+    reason: "未检测到有效的 Minecraft 模组结构（缺少 fabric.mod.json、mods.toml 等模组元数据），请确认上传的是正确的模组 .jar 文件",
+  };
+}
+
+/**
  * Inspects a Minecraft Mod .jar archive safely, extracting loader metadata,
- * optional mod icon, and all standard English / target language files.
+ * optional mod icon, standard English / target language files, built-in target
+ * translation validity, and whether the archive is actually a Minecraft mod.
  */
 export function parseModArchive(
   archiveBytes: Uint8Array,
@@ -279,6 +626,10 @@ export function parseModArchive(
     metadata = parseLegacyMcmodInfo(strFromU8(files["mcmod.info"]));
   }
 
+  const manifestMfText = files["META-INF/MANIFEST.MF"]
+    ? strFromU8(files["META-INF/MANIFEST.MF"])
+    : null;
+
   // Attach icon bytes if we extracted them
   if (metadata?.iconPath) {
     const cleanIconPath = metadata.iconPath.replace(/^\/+/, "");
@@ -298,7 +649,7 @@ export function parseModArchive(
   // Extract language files
   const sourceLangFiles: ExtractedLangFile[] = [];
   const existingTargetLangFiles: ExtractedLangFile[] = [];
-  let brokenLangFileCount = 0;
+  let brokenSourceLangFileCount = 0;
 
   for (const [entryPath, rawBytes] of Object.entries(files)) {
     const match = entryPath.match(LANG_FILE_REGEX);
@@ -326,19 +677,38 @@ export function parseModArchive(
         existingTargetLangFiles.push(item);
       }
     } catch (err) {
-      brokenLangFileCount += 1;
-      fallbackReasons.push(
-        `语言文件解析失败 (${entryPath}): ${err instanceof Error ? err.message : String(err)}`,
-      );
+      if (langCode === "en_us") {
+        brokenSourceLangFileCount += 1;
+        fallbackReasons.push(
+          `源语言文件解析失败 (${entryPath}): ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     }
   }
+
+  const modValidation = classifyModArchive({
+    metadata,
+    manifest,
+    manifestMfText,
+    sourceLangFiles,
+    existingTargetLangFiles,
+    brokenSourceLangFileCount,
+  });
+
+  const builtinTranslation = modValidation.isModArchive
+    ? evaluateExistingTargetTranslation(sourceLangFiles, existingTargetLangFiles, targetLang)
+    : null;
 
   const totalSourceEntries = sourceLangFiles.reduce(
     (sum, lf) => sum + Object.keys(lf.entries).length,
     0,
   );
 
-  if (sourceLangFiles.length === 0 || totalSourceEntries === 0) {
+  if (
+    modValidation.isModArchive &&
+    !builtinTranslation?.isValid &&
+    (sourceLangFiles.length === 0 || totalSourceEntries === 0)
+  ) {
     if (manifest.nestedJars.length > 0) {
       fallbackReasons.push(
         `未在顶层发现 en_us 语言文件，但检测到 ${manifest.nestedJars.length} 个嵌套 JAR`,
@@ -347,18 +717,27 @@ export function parseModArchive(
       fallbackReasons.push(
         `未发现标准 en_us 语言文件，但检测到 ${manifest.nonStandardLocalizationPaths.length} 个非标准本地化/手册文件`,
       );
+    } else if (modValidation.hasTranslatableContent) {
+      fallbackReasons.push("未发现标准 assets/<namespace>/lang/en_us.(json|lang) 语言文件，但检测到其他语言相关文件");
     } else {
-      fallbackReasons.push("未发现标准 assets/<namespace>/lang/en_us.(json|lang) 语言文件");
+      fallbackReasons.push("该模组未包含任何语言或本地化文本文件");
     }
   }
 
+  // Only invoke agent fallback when the archive IS a real mod, does NOT already have a valid
+  // built-in target translation, AND has some localizable/nested/broken content worth exploring.
   const needsAgentFallback =
-    brokenLangFileCount > 0 || sourceLangFiles.length === 0 || totalSourceEntries === 0;
+    modValidation.isModArchive &&
+    !builtinTranslation?.isValid &&
+    modValidation.hasTranslatableContent &&
+    (brokenSourceLangFileCount > 0 || sourceLangFiles.length === 0 || totalSourceEntries === 0);
 
   return {
     metadata,
     sourceLangFiles,
     existingTargetLangFiles,
+    builtinTranslation,
+    modValidation,
     manifest,
     needsAgentFallback,
     fallbackReasons,

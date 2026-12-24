@@ -31,7 +31,7 @@ export const TERMINAL_TASK_STATUSES: readonly TaskStatus[] = [
   "failed",
 ];
 
-export const TASK_MODES = ["fast", "agent_fallback"] as const;
+export const TASK_MODES = ["fast", "agent_fallback", "builtin_extract"] as const;
 export type TaskMode = (typeof TASK_MODES)[number];
 
 export const QUALITY_STATUSES = ["verified", "warnings", "fallback_partial"] as const;
@@ -57,12 +57,14 @@ export type QueueName = (typeof QUEUE_NAMES)[keyof typeof QUEUE_NAMES];
 
 export const ERROR_CODES = {
   INVALID_ARCHIVE: "INVALID_ARCHIVE",
+  NOT_A_MOD_ARCHIVE: "NOT_A_MOD_ARCHIVE",
   ZIP_BOMB_DETECTED: "ZIP_BOMB_DETECTED",
   PATH_TRAVERSAL: "PATH_TRAVERSAL",
   FILE_TOO_LARGE: "FILE_TOO_LARGE",
   NO_LANG_FILES: "NO_LANG_FILES",
   METADATA_UNPARSEABLE: "METADATA_UNPARSEABLE",
   QUOTA_EXCEEDED: "QUOTA_EXCEEDED",
+  ENTRY_QUOTA_EXCEEDED: "ENTRY_QUOTA_EXCEEDED",
   CONCURRENT_LIMIT_EXCEEDED: "CONCURRENT_LIMIT_EXCEEDED",
   LLM_ERROR: "LLM_ERROR",
   VALIDATION_FAILED: "VALIDATION_FAILED",
@@ -80,9 +82,13 @@ export type ErrorCode = (typeof ERROR_CODES)[number extends never ? never : keyo
 /** Non-retryable error codes that should immediately fail the job without requeuing */
 export const NON_RETRYABLE_ERROR_CODES: ReadonlySet<ErrorCode> = new Set([
   ERROR_CODES.INVALID_ARCHIVE,
+  ERROR_CODES.NOT_A_MOD_ARCHIVE,
   ERROR_CODES.ZIP_BOMB_DETECTED,
   ERROR_CODES.PATH_TRAVERSAL,
   ERROR_CODES.FILE_TOO_LARGE,
+  ERROR_CODES.NO_LANG_FILES,
+  ERROR_CODES.QUOTA_EXCEEDED,
+  ERROR_CODES.ENTRY_QUOTA_EXCEEDED,
   ERROR_CODES.UPLOAD_MISSING,
   ERROR_CODES.TASK_CANCELLED,
 ]);

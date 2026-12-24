@@ -462,31 +462,70 @@ select.field-input {
   line-height: 1.15;
 }
 
-/* Styled native <progress> */
+/* Styled native <progress> with determinate & indeterminate states (Modern Web Guidance) */
 progress.l10n-progress {
+  --progress-bar-radius: 999px;
+  --progress-bar-indeterminate-size: 32%;
+  --progress-bar-indeterminate-animation-duration: 1.5s;
+  container-type: inline-size;
   appearance: none;
+  display: block;
   inline-size: 100%;
   block-size: 0.5rem;
-  border-radius: 999px;
-  overflow: hidden;
-  border: none;
+  border-radius: var(--progress-bar-radius);
+  overflow: clip;
+  border: 0 solid;
   background-color: var(--surface-elevated);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  progress.l10n-progress {
+    --progress-bar-indeterminate-animation-duration: 10s;
+  }
+}
+
+progress.l10n-progress:dir(rtl) {
+  --progress-bar-indeterminate-animation: progress-bar-indeterminate
+    var(--progress-bar-indeterminate-animation-duration) infinite linear reverse;
+}
+
+progress.l10n-progress:indeterminate {
+  --progress-bar-animation: var(
+    --progress-bar-indeterminate-animation,
+    progress-bar-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite linear
+  );
 }
 
 progress.l10n-progress::-webkit-progress-bar {
-  background-color: var(--surface-elevated);
-  border-radius: 999px;
+  background: transparent;
 }
 
 progress.l10n-progress::-webkit-progress-value {
-  background-color: var(--brand);
-  border-radius: 999px;
-  transition: width 220ms ease;
+  background-color: var(--progress-bar-fill, var(--brand));
+  border-radius: var(--progress-bar-radius);
+  transition: inline-size 220ms ease, background-color 220ms ease;
+  animation: var(--progress-bar-animation, revert-rule);
 }
 
 progress.l10n-progress::-moz-progress-bar {
-  background-color: var(--brand);
-  border-radius: 999px;
+  background-color: var(--progress-bar-fill, var(--brand));
+  border-radius: var(--progress-bar-radius);
+  transition: inline-size 220ms ease, background-color 220ms ease;
+  animation: var(--progress-bar-animation, revert-rule);
+}
+
+@keyframes progress-bar-indeterminate {
+  from,
+  to {
+    inline-size: var(--progress-bar-indeterminate-size);
+    margin-right: auto;
+  }
+  from {
+    translate: -100%;
+  }
+  to {
+    translate: 100cqi;
+  }
 }
 
 /* Compact sticky site header with scroll-down auto-hide */

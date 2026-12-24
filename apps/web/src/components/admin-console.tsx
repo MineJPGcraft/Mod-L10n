@@ -1119,7 +1119,13 @@ export function AdminConsole() {
                           {TASK_STATUS_LABELS[t.status] ?? t.status}
                         </span>
                         <span style={{ color: "var(--text-muted)" }}>
-                          模式：{t.mode} · 进度 {t.progressDone}/{t.progressTotal} ·{" "}
+                          模式：
+                          {t.mode === "builtin_extract"
+                            ? "内置中文提取"
+                            : t.mode === "agent_fallback"
+                              ? "探索模式"
+                              : "常规翻译"}{" "}
+                          · 进度 {t.progressDone}/{t.progressTotal} ·{" "}
                           {t.tokenUsed.toLocaleString()} Tokens ·{" "}
                           <time dateTime={t.createdAt}>
                             {formatDateTimeCN(t.createdAt, { includeYear: true })}

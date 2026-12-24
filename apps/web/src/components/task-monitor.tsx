@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -9,6 +9,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  Compass,
   Download,
   Eye,
   Loader2,
@@ -176,6 +177,9 @@ export function TaskMonitor({
   const isActive = ACTIVE_TASK_STATUSES.includes(task.status);
   const isTerminal = TERMINAL_TASK_STATUSES.includes(task.status);
   const isSuccess = task.status === "completed" || task.status === "reused_artifact";
+  const isBuiltinExtract = task.mode === "builtin_extract";
+  const isAgentFallback = task.mode === "agent_fallback";
+  const isExploringWithoutCount = isAgentFallback && isActive && task.progressTotal === 0;
   const isFailed = task.status === "failed";
   const isCancelled = task.status === "cancelled";
   const currentStepIdx = getStepIndex(task.status);
@@ -229,6 +233,29 @@ export function TaskMonitor({
                 {isCancelled && <Ban className="h-3.5 w-3.5" aria-hidden="true" />}
                 <span>{TASK_STATUS_LABELS[task.status]}</span>
               </span>
+              {isBuiltinExtract && isSuccess && (
+                <span
+                  className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold"
+                  style={{
+                    backgroundColor: "color-mix(in oklab, var(--brand) 12%, transparent)",
+                    color: "var(--brand)",
+                  }}
+                >
+                  已提取内置中文
+                </span>
+              )}
+              {isAgentFallback && (
+                <span
+                  className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold"
+                  style={{
+                    backgroundColor: "color-mix(in oklab, var(--warning) 14%, transparent)",
+                    color: "var(--warning)",
+                  }}
+                >
+                  <Compass className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>高级探索模式</span>
+                </span>
+              )}
             </div>
 
             <h1 className="page-title break-words">
@@ -313,6 +340,62 @@ export function TaskMonitor({
           </div>
         )}
 
+        {/* Agent Exploration Mode Notice (prevents users from thinking it's stuck) */}
+        {isAgentFallback && isActive && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mt-5 flex items-start gap-2.5 rounded-xl border px-4 py-3.5 text-sm"
+            style={{
+              borderColor: "color-mix(in oklab, var(--warning) 45%, var(--border-subtle))",
+              backgroundColor: "color-mix(in oklab, var(--warning) 7%, var(--surface-card))",
+            }}
+          >
+            <Compass
+              className="mt-0.5 h-4.5 w-4.5 shrink-0"
+              style={{ color: "var(--warning)" }}
+              aria-hidden="true"
+            />
+            <div className="space-y-1">
+              <p className="font-semibold" style={{ color: "var(--text-primary)" }}>
+                已自动触发高级探索模式，处理耗时较长，请耐心等待
+              </p>
+              <p className="text-xs leading-relaxed sm:text-sm" style={{ color: "var(--text-secondary)" }}>
+                该模组未采用标准语言文件结构（可能包含嵌套 JAR、非标准本地化目录或格式异常的语言文件），系统正在后台逐步分析模组内部结构并定位可汉化文本。
+                {task.progressTotal === 0
+                  ? "探索阶段暂无法统计词条总数，进度条持续滑动即表示仍在正常运行 ；如不想等待，可随时点击上方「取消任务」。"
+                  : "已完成结构定位并进入翻译阶段，页面将持续实时更新进度。"}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Built-in Chinese Extraction Notice */}
+        {isBuiltinExtract && isSuccess && (
+          <div
+            role="status"
+            className="mt-5 flex items-start gap-2.5 rounded-xl border px-4 py-3.5 text-sm"
+            style={{
+              borderColor: "color-mix(in oklab, var(--brand) 40%, var(--border-subtle))",
+              backgroundColor: "color-mix(in oklab, var(--brand) 7%, var(--surface-card))",
+            }}
+          >
+            <CheckCircle2
+              className="mt-0.5 h-4.5 w-4.5 shrink-0"
+              style={{ color: "var(--brand)" }}
+              aria-hidden="true"
+            />
+            <div className="space-y-1">
+              <p className="font-semibold" style={{ color: "var(--text-primary)" }}>
+                检测到该模组已内置有效的简体中文翻译
+              </p>
+              <p className="text-xs sm:text-sm" style={{ color: "var(--text-secondary)" }}>
+                系统已直接提取模组原版简体中文语言文件并打包为资源包，结束本次任务（未使用 AI 翻译，不消耗每日词条额度）。
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* User Custom Notes Summary */}
         {task.userNotes && (
           <div className="surface-elevated mt-5 flex items-start gap-2.5 rounded-xl px-4 py-3 text-xs sm:text-sm">
@@ -391,24 +474,36 @@ export function TaskMonitor({
             <span style={{ color: "var(--text-muted)" }}>
               {isCancelled
                 ? "任务已取消，后台翻译已中止"
-                : task.progressTotal > 0
-                  ? `翻译进度：${task.progressDone.toLocaleString()} / ${task.progressTotal.toLocaleString()} 条`
-                  : isSuccess
-                    ? "汉化资源包已准备就绪"
-                    : isFailed
-                      ? "任务已中断"
-                      : "正在等待处理…"}
+                : isBuiltinExtract && isSuccess
+                  ? `已直接提取模组原版简体中文（共 ${task.progressTotal.toLocaleString()} 条词条）`
+                  : isExploringWithoutCount
+                    ? "正在高级探索模组结构并定位语言文件（后台运行中）…"
+                    : task.progressTotal > 0
+                      ? `${isAgentFallback && isActive ? "探索完成，正在翻译词条" : "翻译进度"}：${task.progressDone.toLocaleString()} / ${task.progressTotal.toLocaleString()} 条`
+                      : isSuccess
+                        ? "汉化资源包已准备就绪"
+                        : isFailed
+                          ? "任务已中断"
+                          : "正在等待处理…"}
             </span>
-            {!isCancelled && (task.progressTotal > 0 || isSuccess) && (
+            {!isCancelled && !isExploringWithoutCount && (task.progressTotal > 0 || isSuccess) && (
               <span className="font-semibold tabular-nums">{pct}%</span>
             )}
           </div>
-          <progress
-            className="l10n-progress"
-            value={task.progressTotal > 0 ? task.progressDone : isSuccess ? 100 : 0}
-            max={task.progressTotal > 0 ? task.progressTotal : 100}
-            aria-label="汉化进度"
-          />
+          {isExploringWithoutCount ? (
+            <progress
+              className="l10n-progress"
+              aria-label="高级探索模式正在分析模组结构"
+              style={{ "--progress-bar-fill": "var(--warning)" } as CSSProperties}
+            />
+          ) : (
+            <progress
+              className="l10n-progress"
+              value={task.progressTotal > 0 ? task.progressDone : isSuccess ? 100 : 0}
+              max={task.progressTotal > 0 ? task.progressTotal : 100}
+              aria-label="汉化进度"
+            />
+          )}
         </div>
 
         {/* Recovery Box for awaiting_upload */}

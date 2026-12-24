@@ -159,7 +159,8 @@ Mod-L10n/
 | `LLM_MODEL` | 否 | `gpt-4.1-mini` | 翻译与探索使用的模型名称 |
 | `MAX_UPLOAD_SIZE_MB` | 否 | `100` | 单次上传 `.jar` 体积上限（MB） |
 | `USER_MAX_CONCURRENT_TASKS` | 否 | `3` | 单用户同时进行中任务上限 |
-| `USER_DAILY_TASK_LIMIT` | 否 | `20` | 单用户 24 小时新建任务上限 |
+| `USER_DAILY_TASK_LIMIT` | 否 | `20` | 单用户每日（UTC+8）新建任务上限 |
+| `USER_DAILY_ENTRY_LIMIT` | 否 | `10000` | 单用户每日（UTC+8）AI 可翻译词条数量上限 |
 | `LLM_MAX_CONCURRENCY` | 否 | `4` | Worker 进程内并发调用 LLM 上限 |
 | `LLM_RPM_LIMIT` | 否 | `60` | Worker 进程内 LLM 每分钟请求数上限 |
 | `LLM_TPM_LIMIT` | 否 | `120000` | Worker 进程内 LLM 每分钟 Token 预算 |

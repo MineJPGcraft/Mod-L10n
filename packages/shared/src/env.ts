@@ -40,6 +40,7 @@ const envSchema = z.object({
   MAX_UPLOAD_SIZE_MB: z.coerce.number().int().min(1).max(500).default(100),
   USER_MAX_CONCURRENT_TASKS: z.coerce.number().int().min(1).max(20).default(3),
   USER_DAILY_TASK_LIMIT: z.coerce.number().int().min(1).max(500).default(20),
+  USER_DAILY_ENTRY_LIMIT: z.coerce.number().int().min(1).max(5000000).default(10000),
   LLM_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(4),
   LLM_RPM_LIMIT: z.coerce.number().int().min(1).max(10000).default(60),
   LLM_TPM_LIMIT: z.coerce.number().int().min(1000).max(10000000).default(120000),

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
-import { and, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { sanitizeUserTranslationNotes } from "@mod-l10n/core";
 import {
   getDb,
@@ -21,6 +21,7 @@ import { buildTmpModKey, getR2Storage } from "@mod-l10n/storage";
 import { getCurrentUserWithRole } from "@/lib/admin";
 import { ensureArtifactPackDownloadUrl } from "@/lib/data";
 import { markUploadedAndEnqueueParse } from "@/lib/enqueue-parse";
+import { getUserQuotaUsage } from "@/lib/quota";
 
 export async function POST(request: Request) {
   const env = getEnv();
@@ -219,44 +220,45 @@ export async function POST(request: Request) {
     return NextResponse.json(response);
   }
 
-  // Per-user quotas (active concurrent tasks & daily new task limit)
+  // Per-user quotas (concurrent active tasks, daily tasks, and daily translated entries in UTC+8)
   if (userId) {
-    const [activeCountRow] = await db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(translationTasks)
-      .where(
-        and(
-          eq(translationTasks.userId, userId),
-          inArray(translationTasks.status, [...ACTIVE_TASK_STATUSES]),
-        ),
-      );
+    const quota = await getUserQuotaUsage(userId);
 
-    if ((activeCountRow?.count ?? 0) >= env.USER_MAX_CONCURRENT_TASKS) {
+    if (quota.concurrentTasks.used >= quota.concurrentTasks.limit) {
       return NextResponse.json(
         {
           errorCode: ERROR_CODES.CONCURRENT_LIMIT_EXCEEDED,
-          message: `同时进行中的任务上限为 ${env.USER_MAX_CONCURRENT_TASKS} 个，请等待现有任务完成后再提交`,
+          message: `同时进行中的任务上限为 ${quota.concurrentTasks.limit} 个，请等待现有任务完成后再提交`,
         },
         { status: 429 },
       );
     }
 
-    const dayAgo = new Date(Date.now() - 24 * 3600 * 1000);
-    const [dailyCountRow] = await db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(translationTasks)
-      .where(
-        and(
-          eq(translationTasks.userId, userId),
-          gte(translationTasks.createdAt, dayAgo),
-        ),
-      );
-
-    if ((dailyCountRow?.count ?? 0) >= env.USER_DAILY_TASK_LIMIT) {
+    if (quota.dailyTasks.used >= quota.dailyTasks.limit) {
       return NextResponse.json(
         {
           errorCode: ERROR_CODES.QUOTA_EXCEEDED,
-          message: `今日新建翻译任务已达上限（${env.USER_DAILY_TASK_LIMIT} 次），请明日再试`,
+          message: `今日已完成翻译任务已达上限（${quota.dailyTasks.used} / ${quota.dailyTasks.limit} 次），请明日 00:00（UTC+8）后再试`,
+        },
+        { status: 429 },
+      );
+    }
+
+    if (quota.dailyTasks.used + quota.concurrentTasks.used >= quota.dailyTasks.limit) {
+      return NextResponse.json(
+        {
+          errorCode: ERROR_CODES.QUOTA_EXCEEDED,
+          message: `今日已完成任务（${quota.dailyTasks.used} 次）与当前进行中任务（${quota.concurrentTasks.used} 个）合计已达每日上限（${quota.dailyTasks.limit} 次），请等待现有任务结束或明日 00:00（UTC+8）后再试`,
+        },
+        { status: 429 },
+      );
+    }
+
+    if (quota.dailyEntries.used >= quota.dailyEntries.limit) {
+      return NextResponse.json(
+        {
+          errorCode: ERROR_CODES.ENTRY_QUOTA_EXCEEDED,
+          message: `今日可翻译词条额度已用尽（${quota.dailyEntries.used.toLocaleString()} / ${quota.dailyEntries.limit.toLocaleString()} 条），请明日 00:00（UTC+8）后再试`,
         },
         { status: 429 },
       );

@@ -285,4 +285,154 @@ versionRange="[1.21.10,1.22)"
       "item.create.wrench": "扳手",
     });
   });
+
+  it("detects valid built-in zh_cn translations and rejects stub or untranslated copies", () => {
+    // 1. Valid built-in Chinese translation alongside en_us
+    const validMod = zipSync({
+      "fabric.mod.json": strToU8(
+        JSON.stringify({ id: "builtin_mod", version: "1.0.0", name: "Built-in Mod" }),
+      ),
+      "assets/builtin_mod/lang/en_us.json": strToU8(
+        JSON.stringify({
+          "item.builtin_mod.sword": "Iron Sword",
+          "item.builtin_mod.shield": "Iron Shield",
+          "gui.builtin_mod.fps": "FPS",
+        }),
+      ),
+      "assets/builtin_mod/lang/zh_cn.json": strToU8(
+        JSON.stringify({
+          "item.builtin_mod.sword": "铁剑",
+          "item.builtin_mod.shield": "铁盾",
+          "gui.builtin_mod.fps": "帧率",
+        }),
+      ),
+    });
+    const parsedValid = parseModArchive(validMod, "zh_cn");
+    expect(parsedValid.modValidation.isModArchive).toBe(true);
+    expect(parsedValid.builtinTranslation?.isValid).toBe(true);
+    expect(parsedValid.builtinTranslation?.namespaces.builtin_mod?.["item.builtin_mod.sword"]).toBe("铁剑");
+    expect(parsedValid.needsAgentFallback).toBe(false);
+
+    // 2. Stub/partial zh_cn (only 1 of 4 keys) -> NOT valid, proceeds to AI fast pipeline
+    const partialMod = zipSync({
+      "fabric.mod.json": strToU8(
+        JSON.stringify({ id: "partial_mod", version: "1.0.0", name: "Partial Mod" }),
+      ),
+      "assets/partial_mod/lang/en_us.json": strToU8(
+        JSON.stringify({
+          "item.a": "Alpha",
+          "item.b": "Beta",
+          "item.c": "Gamma",
+          "item.d": "Delta",
+        }),
+      ),
+      "assets/partial_mod/lang/zh_cn.json": strToU8(
+        JSON.stringify({ "item.a": "阿尔法" }),
+      ),
+    });
+    const parsedPartial = parseModArchive(partialMod, "zh_cn");
+    expect(parsedPartial.builtinTranslation?.isValid).toBe(false);
+    expect(parsedPartial.needsAgentFallback).toBe(false);
+
+    // 3. Copy-pasted English zh_cn (no CJK characters) -> NOT valid
+    const fakeZhMod = zipSync({
+      "fabric.mod.json": strToU8(
+        JSON.stringify({ id: "fake_zh", version: "1.0.0", name: "Fake Zh" }),
+      ),
+      "assets/fake_zh/lang/en_us.json": strToU8(
+        JSON.stringify({ "item.a": "Magic Wand", "item.b": "Fire Staff" }),
+      ),
+      "assets/fake_zh/lang/zh_cn.json": strToU8(
+        JSON.stringify({ "item.a": "Magic Wand", "item.b": "Fire Staff" }),
+      ),
+    });
+    const parsedFake = parseModArchive(fakeZhMod, "zh_cn");
+    expect(parsedFake.builtinTranslation?.isValid).toBe(false);
+
+    // 4. Chinese-only mod (only zh_cn.json, no en_us.json) -> valid built-in, no agent fallback!
+    const zhOnlyMod = zipSync({
+      "fabric.mod.json": strToU8(
+        JSON.stringify({ id: "zh_only", version: "1.0.0", name: "中文原生模组" }),
+      ),
+      "assets/zh_only/lang/zh_cn.json": strToU8(
+        JSON.stringify({ "item.zh_only.jade": "玉佩", "block.zh_only.lantern": "灯笼" }),
+      ),
+    });
+    const parsedZhOnly = parseModArchive(zhOnlyMod, "zh_cn");
+    expect(parsedZhOnly.builtinTranslation?.isValid).toBe(true);
+    expect(parsedZhOnly.needsAgentFallback).toBe(false);
+  });
+
+  it("rejects non-mod archives and pure library mods without triggering agent fallback", () => {
+    // 1. Generic non-mod zip
+    const randomZip = zipSync({
+      "readme.txt": strToU8("hello world"),
+      "photos/cat.jpg": new Uint8Array([1, 2, 3]),
+    });
+    const parsedRandom = parseModArchive(randomZip);
+    expect(parsedRandom.modValidation.isModArchive).toBe(false);
+    expect(parsedRandom.modValidation.detectedKind).toBe("unknown_archive");
+    expect(parsedRandom.needsAgentFallback).toBe(false);
+
+    // 2. Resource pack (.zip with pack.mcmeta but no mod metadata or .class)
+    const resourcePack = zipSync({
+      "pack.mcmeta": strToU8(JSON.stringify({ pack: { pack_format: 34, description: "Pack" } })),
+      "assets/minecraft/textures/block/stone.png": new Uint8Array([137, 80, 78, 71]),
+    });
+    const parsedRp = parseModArchive(resourcePack);
+    expect(parsedRp.modValidation.isModArchive).toBe(false);
+    expect(parsedRp.modValidation.detectedKind).toBe("resource_pack");
+    expect(parsedRp.needsAgentFallback).toBe(false);
+
+    // 3. Shader pack
+    const shaderPack = zipSync({
+      "shaders/gbuffers_terrain.fsh": strToU8("void main() {}"),
+      "shaders/shaders.properties": strToU8("shadowHardwareFiltering=true"),
+    });
+    const parsedShader = parseModArchive(shaderPack);
+    expect(parsedShader.modValidation.isModArchive).toBe(false);
+    expect(parsedShader.modValidation.detectedKind).toBe("shader_pack");
+    expect(parsedShader.needsAgentFallback).toBe(false);
+
+    // 4. Modpack
+    const modpack = zipSync({
+      "modrinth.index.json": strToU8(JSON.stringify({ formatVersion: 1, files: [] })),
+    });
+    const parsedModpack = parseModArchive(modpack);
+    expect(parsedModpack.modValidation.isModArchive).toBe(false);
+    expect(parsedModpack.modValidation.detectedKind).toBe("modpack");
+    expect(parsedModpack.needsAgentFallback).toBe(false);
+
+    // 5. Server plugin
+    const serverPlugin = zipSync({
+      "plugin.yml": strToU8("name: MyPlugin\nversion: 1.0\nmain: com.example.Main\n"),
+      "com/example/Main.class": new Uint8Array([0xca, 0xfe, 0xba, 0xbe]),
+    });
+    const parsedPlugin = parseModArchive(serverPlugin);
+    expect(parsedPlugin.modValidation.isModArchive).toBe(false);
+    expect(parsedPlugin.modValidation.detectedKind).toBe("server_plugin");
+    expect(parsedPlugin.needsAgentFallback).toBe(false);
+
+    // 6. Plain non-mod Java library JAR
+    const javaLib = zipSync({
+      "META-INF/MANIFEST.MF": strToU8("Manifest-Version: 1.0\n"),
+      "com/google/gson/Gson.class": new Uint8Array([0xca, 0xfe, 0xba, 0xbe]),
+    });
+    const parsedLib = parseModArchive(javaLib);
+    expect(parsedLib.modValidation.isModArchive).toBe(false);
+    expect(parsedLib.modValidation.detectedKind).toBe("non_mod_jar");
+    expect(parsedLib.needsAgentFallback).toBe(false);
+
+    // 7. Pure code/library mod (valid mod, but 0 lang files, 0 nested jars, 0 non-std loc)
+    const pureCodeMod = zipSync({
+      "fabric.mod.json": strToU8(
+        JSON.stringify({ id: "ferritecore", version: "7.0.0", name: "FerriteCore" }),
+      ),
+      "malte0811/ferritecore/Main.class": new Uint8Array([0xca, 0xfe, 0xba, 0xbe]),
+    });
+    const parsedPureMod = parseModArchive(pureCodeMod);
+    expect(parsedPureMod.modValidation.isModArchive).toBe(true);
+    expect(parsedPureMod.modValidation.hasTranslatableContent).toBe(false);
+    expect(parsedPureMod.needsAgentFallback).toBe(false);
+  });
 });

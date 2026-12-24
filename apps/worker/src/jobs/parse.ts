@@ -1,4 +1,4 @@
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, gte, ne, sql } from "drizzle-orm";
 import type { PgBoss } from "pg-boss";
 import { ArchiveSecurityError } from "@mod-l10n/core";
 import {
@@ -10,6 +10,8 @@ import {
 } from "@mod-l10n/db";
 import {
   ERROR_CODES,
+  getEnv,
+  getStartOfDayUtc8,
   NON_RETRYABLE_ERROR_CODES,
   parseJobPayloadSchema,
   QUEUE_NAMES,
@@ -20,6 +22,7 @@ import { isTaskCancelledError, TaskCancelledError } from "@mod-l10n/translator";
 import { logger } from "../logger";
 import { parseArchiveOffThread } from "../parse-worker-thread";
 import { cleanupCancelledTask, createTaskCancellationMonitor } from "./cancellation";
+import { finalizeTranslationArtifact } from "./finalize-artifact";
 
 export async function runParseJob(
   boss: PgBoss,
@@ -30,6 +33,7 @@ export async function runParseJob(
   const log = logger.child({ taskId, jobId, queue: QUEUE_NAMES.MOD_PARSE });
   const db = getDb();
   const storage = getR2Storage();
+  const env = getEnv();
 
   const [task] = await db
     .select()
@@ -88,6 +92,14 @@ export async function runParseJob(
       throw new TaskCancelledError();
     }
 
+    // Reject non-mod archives early so they never enter AI translation or agent exploration mode
+    if (!parsed.modValidation.isModArchive) {
+      throw new ArchiveSecurityError(
+        ERROR_CODES.NOT_A_MOD_ARCHIVE,
+        parsed.modValidation.reason ?? "上传的文件不是有效的 Minecraft 模组压缩包，无法进行汉化",
+      );
+    }
+
     // Layer-1 re-check with server-verified SHA-256
     const existingBySha = await db
       .select({
@@ -132,7 +144,10 @@ export async function runParseJob(
     const displayName = parsed.metadata?.displayName ?? modId;
     const modVersion = parsed.metadata?.modVersion ?? "0.0.0";
     const mcVersion = parsed.metadata?.mcVersion ?? "unknown";
-    const langFormat = parsed.sourceLangFiles[0]?.format ?? "json";
+    const langFormat =
+      parsed.sourceLangFiles[0]?.format ??
+      parsed.existingTargetLangFiles[0]?.format ??
+      "json";
 
     // Layer-2 metadata deduplication: same (loader, mod_id, mod_version, mc_version)
     if (parsed.metadata) {
@@ -179,6 +194,53 @@ export async function runParseJob(
       }
     }
 
+    const builtin = parsed.builtinTranslation;
+    const hasValidBuiltin = Boolean(builtin?.isValid);
+
+    // Reject valid mods that contain no language files or localizable assets at all (e.g. pure code/library mods)
+    if (!hasValidBuiltin && !parsed.modValidation.hasTranslatableContent) {
+      throw new ArchiveSecurityError(
+        ERROR_CODES.NO_LANG_FILES,
+        "该模组未包含任何语言或本地化文本文件（可能是纯底层前置库或无需汉化的优化模组），无需进行汉化",
+      );
+    }
+
+    const totalEntries = parsed.sourceLangFiles.reduce(
+      (sum, lf) => sum + Object.keys(lf.entries).length,
+      0,
+    );
+
+    // Enforce per-user daily translated entry quota (based on actually translated entries) before dispatching to AI
+    if (!hasValidBuiltin && task.userId) {
+      const dayStart = getStartOfDayUtc8();
+      const [entryUsageRow] = await db
+        .select({
+          used: sql<number>`coalesce(sum(${translationTasks.progressDone}), 0)::int`,
+        })
+        .from(translationTasks)
+        .where(
+          and(
+            eq(translationTasks.userId, task.userId),
+            ne(translationTasks.id, taskId),
+            gte(translationTasks.createdAt, dayStart),
+            ne(translationTasks.mode, "builtin_extract"),
+            ne(translationTasks.status, "reused_artifact"),
+          ),
+        );
+
+      const usedEntriesToday = entryUsageRow?.used ?? 0;
+      const limit = env.USER_DAILY_ENTRY_LIMIT;
+      const remaining = Math.max(0, limit - usedEntriesToday);
+
+      if (usedEntriesToday >= limit || (totalEntries > 0 && usedEntriesToday + totalEntries > limit)) {
+        const message =
+          totalEntries > 0 && remaining > 0
+            ? `该模组包含 ${totalEntries.toLocaleString()} 条待翻译词条，超出你今日剩余词条额度（剩余 ${remaining.toLocaleString()} / ${limit.toLocaleString()} 条），请明日 00:00（UTC+8）后再试`
+            : `你今日可翻译词条额度已用尽（${usedEntriesToday.toLocaleString()} / ${limit.toLocaleString()} 条），请明日 00:00（UTC+8）后再试`;
+        throw new ArchiveSecurityError(ERROR_CODES.ENTRY_QUOTA_EXCEEDED, message);
+      }
+    }
+
     // Persist mod & mod_version records
     const [modRecord] = await db
       .insert(mods)
@@ -198,6 +260,24 @@ export async function runParseJob(
       })
       .returning({ id: mods.id });
 
+    const metaJsonPayload = {
+      mcVersionRaw: parsed.metadata?.mcVersionRaw ?? null,
+      fallbackReasons: parsed.fallbackReasons,
+      nestedJars: parsed.manifest.nestedJars,
+      nonStandardLocalizationPaths: parsed.manifest.nonStandardLocalizationPaths,
+      ...(hasValidBuiltin && builtin
+        ? {
+            builtinTranslation: {
+              extracted: true,
+              entryCount: builtin.entryCount,
+              coverageRatio: builtin.coverageRatio,
+              cjkCount: builtin.cjkCount,
+              reason: builtin.reason,
+            },
+          }
+        : {}),
+    };
+
     const [versionRecord] = await db
       .insert(modVersions)
       .values({
@@ -209,12 +289,7 @@ export async function runParseJob(
         displayName,
         sourceSha256: actualSha256,
         langFormat,
-        metaJson: {
-          mcVersionRaw: parsed.metadata?.mcVersionRaw ?? null,
-          fallbackReasons: parsed.fallbackReasons,
-          nestedJars: parsed.manifest.nestedJars,
-          nonStandardLocalizationPaths: parsed.manifest.nonStandardLocalizationPaths,
-        },
+        metaJson: metaJsonPayload,
       })
       .onConflictDoUpdate({
         target: modVersions.sourceSha256,
@@ -222,15 +297,79 @@ export async function runParseJob(
           displayName,
           mcVersion,
           langFormat,
+          metaJson: metaJsonPayload,
         },
       })
       .returning({ id: modVersions.id });
 
     const modVersionId = versionRecord!.id;
-    const totalEntries = parsed.sourceLangFiles.reduce(
-      (sum, lf) => sum + Object.keys(lf.entries).length,
-      0,
-    );
+
+    // Fast-path: valid built-in Chinese translation detected -> directly extract, package & finish
+    if (hasValidBuiltin && builtin) {
+      if (await monitor.checkNow()) {
+        throw new TaskCancelledError();
+      }
+
+      const markedRows = await db
+        .update(translationTasks)
+        .set({
+          modVersionId,
+          uploadSha256: actualSha256,
+          mode: "builtin_extract",
+          progressDone: 0,
+          progressTotal: builtin.entryCount,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(translationTasks.id, taskId), ne(translationTasks.status, "cancelled")))
+        .returning({ id: translationTasks.id });
+
+      if (markedRows.length === 0) {
+        throw new TaskCancelledError();
+      }
+
+      const artifactId = await finalizeTranslationArtifact({
+        taskId,
+        modVersionId,
+        modId,
+        modName: displayName,
+        modVersion,
+        mcVersion,
+        targetLang: task.targetLang,
+        langFormat,
+        iconBytes: parsed.metadata?.iconBytes ?? null,
+        tmpR2Key: task.tmpR2Key,
+        abortSignal: monitor.signal,
+        result: {
+          namespaces: builtin.namespaces,
+          sourceNamespaces: builtin.sourceNamespaces,
+          totalEntries: builtin.entryCount,
+          qualityStatus: "verified",
+          qualityWarnings: [
+            `该模组已内置有效的简体中文翻译（${builtin.reason}），本次已直接提取原版译文并打包为资源包，未使用 AI 翻译。`,
+          ],
+          usage: {
+            promptTokens: 0,
+            completionTokens: 0,
+            totalTokens: 0,
+          },
+          modelName: "builtin-zh-cn",
+        },
+      });
+
+      log.info(
+        {
+          modId,
+          loader,
+          modVersion,
+          mcVersion,
+          artifactId,
+          entryCount: builtin.entryCount,
+          coverageRatio: builtin.coverageRatio,
+        },
+        "Valid built-in Chinese translation detected; extracted directly without AI",
+      );
+      return;
+    }
 
     const mode = parsed.needsAgentFallback ? "agent_fallback" : "fast";
     const targetQueue =
@@ -297,7 +436,7 @@ export async function runParseJob(
       })
       .where(and(eq(translationTasks.id, taskId), ne(translationTasks.status, "cancelled")));
 
-    // Do not retry non-retryable security/archive errors
+    // Do not retry non-retryable security/archive/quota errors
     if (NON_RETRYABLE_ERROR_CODES.has(errorCode)) {
       if (task.tmpR2Key) {
         await storage.deleteObject(task.tmpR2Key).catch(() => {});

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AlertTriangle, ArrowLeft, ChevronDown, Download, Package } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronDown, Download, Package } from "lucide-react";
 import { LOADER_LABELS, type ModLoader } from "@mod-l10n/shared";
 import { ArtifactPreviewTable } from "@/components/artifact-preview-table";
 import { PackSelectButton } from "@/components/pack-select-button";
@@ -34,6 +34,13 @@ export default async function ArtifactDetailPage({
   }
 
   const loader = detail.version.loader as ModLoader;
+  const metaJson = detail.version.metaJson as {
+    builtinTranslation?: { extracted?: boolean; reason?: string };
+  } | null;
+  const isBuiltinExtracted = Boolean(metaJson?.builtinTranslation?.extracted);
+  const displayWarnings = isBuiltinExtracted
+    ? detail.artifact.qualityWarnings.filter((w) => !w.includes("已内置有效的简体中文翻译"))
+    : detail.artifact.qualityWarnings;
 
   return (
     <div className="space-y-6 sm:space-y-8">
@@ -68,6 +75,17 @@ export default async function ArtifactDetailPage({
               >
                 MC {detail.version.mcVersion}
               </span>
+              {isBuiltinExtracted && (
+                <span
+                  className="rounded-md px-2.5 py-0.5 font-semibold"
+                  style={{
+                    backgroundColor: "color-mix(in oklab, var(--success) 12%, transparent)",
+                    color: "var(--success)",
+                  }}
+                >
+                  原版内置中文提取
+                </span>
+              )}
               <span className="tabular-nums" style={{ color: "var(--text-muted)" }}>
                 {detail.artifact.entryCount.toLocaleString()} 条词条 ·{" "}
                 {detail.artifact.downloadCount.toLocaleString()} 次下载
@@ -121,7 +139,27 @@ export default async function ArtifactDetailPage({
           </div>
         </div>
 
-        {detail.artifact.qualityWarnings.length > 0 && (
+        {isBuiltinExtracted && (
+          <div
+            role="status"
+            className="mt-5 flex items-start gap-2.5 rounded-xl border px-4 py-3 text-xs sm:text-sm"
+            style={{
+              borderColor: "color-mix(in oklab, var(--brand) 38%, var(--border-subtle))",
+              backgroundColor: "color-mix(in oklab, var(--brand) 6%, var(--surface-card))",
+            }}
+          >
+            <CheckCircle2
+              className="mt-0.5 h-4 w-4 shrink-0"
+              style={{ color: "var(--brand)" }}
+              aria-hidden="true"
+            />
+            <span style={{ color: "var(--text-secondary)" }}>
+              该资源包直接提取自模组原版自带的简体中文语言文件，未经过 AI 二次翻译。
+            </span>
+          </div>
+        )}
+
+        {displayWarnings.length > 0 && (
           <details
             className="disclosure-box mt-5 rounded-xl border px-4 py-2 text-xs sm:text-sm"
             style={{
@@ -131,14 +169,14 @@ export default async function ArtifactDetailPage({
           >
             <summary style={{ color: "var(--warning)" }}>
               <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>注意事项（{detail.artifact.qualityWarnings.length}）</span>
+              <span>注意事项（{displayWarnings.length}）</span>
               <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
             </summary>
             <ul
               className="mt-2 list-disc space-y-1 pb-2 ps-5 text-xs"
               style={{ color: "var(--text-secondary)" }}
             >
-              {detail.artifact.qualityWarnings.map((w, i) => (
+              {displayWarnings.map((w, i) => (
                 <li key={i}>{w}</li>
               ))}
             </ul>

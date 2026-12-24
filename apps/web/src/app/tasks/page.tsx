@@ -19,11 +19,13 @@ import {
   type TaskStatus,
 } from "@mod-l10n/shared";
 import { Pagination } from "@/components/pagination";
+import { QuotaPanel } from "@/components/quota-panel";
 import { SignInButton } from "@/components/sign-in-button";
 import { TaskRowActions } from "@/components/task-row-actions";
 import { getCurrentUserWithRole } from "@/lib/admin";
 import { isCasdoorConfigured } from "@/lib/auth";
 import { formatDateTimeCN } from "@/lib/datetime";
+import { getUserQuotaUsage } from "@/lib/quota";
 
 export const metadata: Metadata = {
   title: "我的任务",
@@ -106,6 +108,7 @@ export default async function TasksPage({
   }> = [];
   let total = 0;
   let dbUnavailable = false;
+  const quota = await getUserQuotaUsage(userId).catch(() => null);
 
   try {
     const db = getDb();
@@ -159,6 +162,8 @@ export default async function TasksPage({
           <span>新建汉化任务</span>
         </Link>
       </div>
+
+      {quota && <QuotaPanel quota={quota} />}
 
       {/* Filter Pills */}
       <nav aria-label="按任务状态筛选" className="tab-strip">
@@ -280,6 +285,28 @@ export default async function TasksPage({
                         {isActive && <Clock className="h-3.5 w-3.5" aria-hidden="true" />}
                         <span>{TASK_STATUS_LABELS[status] ?? status}</span>
                       </span>
+                      {task.mode === "builtin_extract" && isSuccess && (
+                        <span
+                          className="rounded-full px-2.5 py-0.5 font-semibold"
+                          style={{
+                            backgroundColor: "color-mix(in oklab, var(--brand) 12%, transparent)",
+                            color: "var(--brand)",
+                          }}
+                        >
+                          已提取内置中文
+                        </span>
+                      )}
+                      {task.mode === "agent_fallback" && (
+                        <span
+                          className="rounded-full px-2.5 py-0.5 font-semibold"
+                          style={{
+                            backgroundColor: "color-mix(in oklab, var(--warning) 14%, transparent)",
+                            color: "var(--warning)",
+                          }}
+                        >
+                          高级探索模式
+                        </span>
+                      )}
                       <time
                         dateTime={task.createdAt.toISOString()}
                         title={`${formatDateTimeCN(task.createdAt, { includeYear: true, includeSeconds: true })} (UTC+8)`}
@@ -295,8 +322,11 @@ export default async function TasksPage({
                       {version
                         ? `${LOADER_LABELS[loader]} · MC ${version.mcVersion}`
                         : task.fileName}
-                      {task.progressTotal > 0 &&
-                        ` · 词条 ${task.progressDone}/${task.progressTotal}`}
+                      {task.mode === "agent_fallback" && isActive && task.progressTotal === 0
+                        ? " · 正在深度探索模组结构（耗时较长，运行中）"
+                        : task.progressTotal > 0
+                          ? ` · 词条 ${task.progressDone}/${task.progressTotal}`
+                          : ""}
                     </p>
                   </div>
 

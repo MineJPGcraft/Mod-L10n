@@ -68,14 +68,14 @@ export default async function PlazaHomePage({
               >
                 .jar
               </code>{" "}
-              文件自动生成。
+              模组文件自动生成。
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
             <Link href="/upload" className="btn-primary w-full text-sm sm:w-auto">
               <Upload className="h-4 w-4" aria-hidden="true" />
-              <span>上传模组汉化</span>
+              <span>提交模组</span>
             </Link>
           </div>
         </div>

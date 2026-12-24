@@ -1,8 +1,9 @@
 import { and, eq, ne, sql } from "drizzle-orm";
-import { parseModArchive } from "@mod-l10n/core";
+import { parseModArchive, type ExtractedLangFile, type LangFormat } from "@mod-l10n/core";
 import {
   getDb,
   modVersions,
+  translationArtifacts,
   translationCheckpoints,
   translationTasks,
 } from "@mod-l10n/db";
@@ -20,14 +21,14 @@ import {
 } from "@mod-l10n/translator";
 import { logger } from "../logger";
 import { cleanupCancelledTask, createTaskCancellationMonitor } from "./cancellation";
-import { finalizeTranslationArtifact } from "./finalize-artifact";
+import { finalizeTranslationArtifact, type StoredLangBundle } from "./finalize-artifact";
 
 export async function runFastTranslateJob(
   rawPayload: unknown,
   rateLimiter: LlmRateLimiter,
   jobId?: string,
 ): Promise<void> {
-  const { taskId } = translateJobPayloadSchema.parse(rawPayload);
+  const { taskId, retranslateArtifactId } = translateJobPayloadSchema.parse(rawPayload);
   const log = logger.child({ taskId, jobId, queue: QUEUE_NAMES.MOD_TRANSLATE_FAST });
   const db = getDb();
   const storage = getR2Storage();
@@ -38,8 +39,16 @@ export async function runFastTranslateJob(
     .where(eq(translationTasks.id, taskId))
     .limit(1);
 
-  if (!task || !task.modVersionId || !task.tmpR2Key) {
-    log.warn("Task missing modVersionId or tmpR2Key, skipping");
+  if (!task || !task.modVersionId) {
+    log.warn("Task missing or missing modVersionId, skipping");
+    return;
+  }
+
+  const effectiveRetranslateArtifactId =
+    retranslateArtifactId ?? (!task.tmpR2Key && task.artifactId ? task.artifactId : null);
+
+  if (!task.tmpR2Key && !effectiveRetranslateArtifactId) {
+    log.warn("Task missing both tmpR2Key and retranslateArtifactId, skipping");
     return;
   }
 
@@ -83,8 +92,60 @@ export async function runFastTranslateJob(
   }
 
   try {
-    const archiveBytes = await storage.getObjectBytes(task.tmpR2Key);
-    const parsed = parseModArchive(archiveBytes, task.targetLang);
+    const versionMeta = version.metaJson as { mcVersionRaw?: string | null } | null;
+    const langFormat: LangFormat = version.langFormat === "lang" ? "lang" : "json";
+
+    let sourceLangFiles: ExtractedLangFile[] = [];
+    let mcVersionRaw: string | null = versionMeta?.mcVersionRaw ?? null;
+    let iconBytes: Uint8Array | null = null;
+    let existingArtifactForUpdate: {
+      id: string;
+      langR2Key: string;
+      createdByUserId: string | null;
+    } | null = null;
+
+    if (effectiveRetranslateArtifactId) {
+      const [artifact] = await db
+        .select({
+          id: translationArtifacts.id,
+          langR2Key: translationArtifacts.langR2Key,
+          createdByUserId: translationArtifacts.createdByUserId,
+        })
+        .from(translationArtifacts)
+        .where(eq(translationArtifacts.id, effectiveRetranslateArtifactId))
+        .limit(1);
+
+      if (!artifact) {
+        throw new Error("未找到要重新翻译的目标成品");
+      }
+
+      const rawBundle = await storage.getObjectText(artifact.langR2Key);
+      const bundle = JSON.parse(rawBundle) as StoredLangBundle;
+      const sourceMap = bundle.sourceNamespaces ?? {};
+
+      sourceLangFiles = Object.entries(sourceMap)
+        .filter(([, entries]) => entries && Object.keys(entries).length > 0)
+        .map(([namespace, entries]) => ({
+          path: `assets/${namespace}/lang/en_us.${langFormat}`,
+          namespace,
+          langCode: "en_us",
+          format: langFormat,
+          entries,
+        }));
+
+      if (sourceLangFiles.length === 0) {
+        throw new Error("该成品未保存英文原文词条（可能是纯内置中文提取包），无法直接重新翻译");
+      }
+
+      mcVersionRaw = bundle.mcVersionRaw ?? mcVersionRaw;
+      existingArtifactForUpdate = artifact;
+    } else {
+      const archiveBytes = await storage.getObjectBytes(task.tmpR2Key!);
+      const parsed = parseModArchive(archiveBytes, task.targetLang);
+      sourceLangFiles = parsed.sourceLangFiles;
+      mcVersionRaw = parsed.metadata?.mcVersionRaw ?? mcVersionRaw;
+      iconBytes = parsed.metadata?.iconBytes ?? null;
+    }
 
     // Restore saved checkpoints if this job is retrying after a crash or transient LLM failure
     const savedRows = await db
@@ -99,8 +160,9 @@ export async function runFastTranslateJob(
     log.info(
       {
         modId: version.modId,
-        namespaces: parsed.sourceLangFiles.length,
+        namespaces: sourceLangFiles.length,
         restoredCheckpoints: existingCheckpoints.size,
+        retranslateArtifactId: existingArtifactForUpdate?.id ?? null,
       },
       "Starting fast translation pipeline",
     );
@@ -112,7 +174,7 @@ export async function runFastTranslateJob(
       targetLang: task.targetLang,
       userNotes: task.userPrompt,
       abortSignal: monitor.signal,
-      sourceLangFiles: parsed.sourceLangFiles,
+      sourceLangFiles,
       existingCheckpoints,
       rateLimiter,
       onChunkCompleted: async (progress) => {
@@ -158,7 +220,6 @@ export async function runFastTranslateJob(
       throw new TaskCancelledError();
     }
 
-    const metaJson = version.metaJson as { mcVersionRaw?: string | null } | null;
     const artifactId = await finalizeTranslationArtifact({
       taskId,
       modVersionId: version.id,
@@ -166,11 +227,16 @@ export async function runFastTranslateJob(
       modName: version.displayName,
       modVersion: version.modVersion,
       mcVersion: version.mcVersion,
-      mcVersionRaw: parsed.metadata?.mcVersionRaw ?? metaJson?.mcVersionRaw ?? null,
+      mcVersionRaw,
       targetLang: task.targetLang,
-      langFormat: version.langFormat === "lang" ? "lang" : "json",
-      iconBytes: parsed.metadata?.iconBytes ?? null,
+      langFormat,
+      iconBytes,
       tmpR2Key: task.tmpR2Key,
+      createdByUserId: existingArtifactForUpdate
+        ? existingArtifactForUpdate.createdByUserId
+        : task.userId,
+      targetArtifactId: existingArtifactForUpdate?.id ?? null,
+      existingLangR2Key: existingArtifactForUpdate?.langR2Key ?? null,
       abortSignal: monitor.signal,
       result,
     });
@@ -178,6 +244,7 @@ export async function runFastTranslateJob(
     log.info(
       {
         artifactId,
+        retranslated: Boolean(existingArtifactForUpdate),
         totalEntries: result.totalEntries,
         totalTokens: result.usage.totalTokens,
         qualityStatus: result.qualityStatus,

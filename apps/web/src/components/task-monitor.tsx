@@ -45,11 +45,15 @@ function getStepIndex(status: TaskStatus): number {
 export function TaskMonitor({
   initialTask,
   canManage = false,
-  ownsGeneratedArtifact = false,
+  canWithdrawArtifact = false,
+  withdrawRemainingMinutes = null,
+  withdrawBlockedReason = null,
 }: {
   initialTask: TaskSnapshot;
   canManage?: boolean;
-  ownsGeneratedArtifact?: boolean;
+  canWithdrawArtifact?: boolean;
+  withdrawRemainingMinutes?: number | null;
+  withdrawBlockedReason?: string | null;
 }) {
   const router = useRouter();
   const deleteDialogRef = useRef<HTMLDialogElement>(null);
@@ -60,7 +64,7 @@ export function TaskMonitor({
   const [confirmMessage, setConfirmMessage] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [deleteArtifact, setDeleteArtifact] = useState(true);
+  const [deleteArtifact, setDeleteArtifact] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const retryConfirm = async () => {
@@ -106,8 +110,7 @@ export function TaskMonitor({
     setDeleting(true);
     setActionError(null);
     try {
-      const shouldDeleteArtifact =
-        ownsGeneratedArtifact && task.status === "completed" && deleteArtifact;
+      const shouldDeleteArtifact = canAlsoDeleteArtifact && deleteArtifact;
       const qs = shouldDeleteArtifact ? "?deleteArtifact=true" : "";
       const res = await fetch(`/api/tasks/${task.id}${qs}`, { method: "DELETE" });
       const body = await res.json().catch(() => ({}));
@@ -198,8 +201,10 @@ export function TaskMonitor({
         ? 100
         : 0;
 
+  const completedDuringSession =
+    initialTask.status !== "completed" && task.status === "completed";
   const canAlsoDeleteArtifact = Boolean(
-    (ownsGeneratedArtifact || (canManage && task.status === "completed")) &&
+    (canWithdrawArtifact || (canManage && completedDuringSession)) &&
       task.status === "completed" &&
       task.artifactId,
   );
@@ -624,7 +629,7 @@ export function TaskMonitor({
               : "删除后将无法恢复此任务记录。"}
           </p>
 
-          {canAlsoDeleteArtifact && (
+          {canAlsoDeleteArtifact ? (
             <label className="surface-elevated flex cursor-pointer items-start gap-2.5 rounded-xl p-3 text-sm">
               <input
                 type="checkbox"
@@ -633,13 +638,22 @@ export function TaskMonitor({
                 className="mt-0.5 h-4 w-4 shrink-0"
               />
               <span>
-                <span className="block font-medium">同时删除本次生成的汉化成品</span>
+                <span className="block font-medium">同时撤回并删除本次生成的汉化成品</span>
                 <span className="block text-xs" style={{ color: "var(--text-muted)" }}>
-                  将一并从资源广场移除该汉化包，其他人将无法继续下载。
+                  {withdrawRemainingMinutes !== null
+                    ? `撤回期剩余约 ${withdrawRemainingMinutes} 分钟（无人复用时可撤回）；勾选后将从资源广场移除。`
+                    : "勾选后将从资源广场移除该汉化包。"}
                 </span>
               </span>
             </label>
-          )}
+          ) : withdrawBlockedReason ? (
+            <p
+              className="surface-elevated rounded-xl px-3.5 py-2.5 text-xs leading-relaxed"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {withdrawBlockedReason}
+            </p>
+          ) : null}
 
           <div className="flex flex-wrap justify-end gap-2 pt-2">
             <button

@@ -139,6 +139,9 @@ export const modVersionArtifactSchema = z.object({
 });
 export type ModVersionArtifact = z.infer<typeof modVersionArtifactSchema>;
 
+/** Time window (in minutes) during which the original contributor may withdraw an un-reused artifact */
+export const ARTIFACT_WITHDRAW_WINDOW_MINUTES = 30;
+
 export const parseJobPayloadSchema = z.object({
   taskId: z.string().uuid(),
 });
@@ -147,6 +150,8 @@ export type ParseJobPayload = z.infer<typeof parseJobPayloadSchema>;
 export const translateJobPayloadSchema = z.object({
   taskId: z.string().uuid(),
   modVersionId: z.string().uuid().optional(),
+  /** When set, re-translates from this artifact's stored R2 sourceNamespaces and updates it in place */
+  retranslateArtifactId: z.string().uuid().optional(),
 });
 export type TranslateJobPayload = z.infer<typeof translateJobPayloadSchema>;
 

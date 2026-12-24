@@ -24,6 +24,10 @@ import { SignInButton } from "@/components/sign-in-button";
 import { TaskRowActions } from "@/components/task-row-actions";
 import { getCurrentUserWithRole } from "@/lib/admin";
 import { isCasdoorConfigured } from "@/lib/auth";
+import {
+  getArtifactWithdrawEligibilityMap,
+  type ArtifactWithdrawEligibility,
+} from "@/lib/data";
 import { formatDateTimeCN } from "@/lib/datetime";
 import { getUserQuotaUsage } from "@/lib/quota";
 
@@ -106,9 +110,11 @@ export default async function TasksPage({
     task: typeof translationTasks.$inferSelect;
     version: typeof modVersions.$inferSelect | null;
   }> = [];
+  let withdrawMap = new Map<string, ArtifactWithdrawEligibility>();
   let total = 0;
   let dbUnavailable = false;
   const quota = await getUserQuotaUsage(userId).catch(() => null);
+  const isAdmin = currentUser?.role === "admin" && !currentUser.banned;
 
   try {
     const db = getDb();
@@ -144,6 +150,16 @@ export default async function TasksPage({
       .orderBy(desc(translationTasks.createdAt))
       .limit(PAGE_SIZE)
       .offset((page - 1) * PAGE_SIZE);
+
+    withdrawMap = await getArtifactWithdrawEligibilityMap({
+      tasks: rows.map((r) => ({
+        id: r.task.id,
+        status: r.task.status,
+        artifactId: r.task.artifactId,
+      })),
+      userId,
+      isAdmin,
+    }).catch(() => new Map());
   } catch {
     dbUnavailable = true;
   }
@@ -250,7 +266,17 @@ export default async function TasksPage({
                 ? `${version.displayName} v${version.modVersion}`
                 : task.fileName;
 
-              const ownsGeneratedArtifact = Boolean(status === "completed" && task.artifactId);
+              const withdrawInfo =
+                status === "completed" && task.artifactId
+                  ? withdrawMap.get(task.artifactId) ?? null
+                  : null;
+              const canWithdrawArtifact = Boolean(withdrawInfo?.canWithdraw);
+              const withdrawRemainingMinutes = withdrawInfo?.remainingMinutes ?? null;
+              const withdrawBlockedReason =
+                status === "completed" && task.artifactId && !canWithdrawArtifact
+                  ? (withdrawInfo?.reason ??
+                    "成品已归入社区公共库，删除记录不会影响广场汉化包。")
+                  : null;
 
               const mergeItem =
                 task.artifactId && version
@@ -262,6 +288,9 @@ export default async function TasksPage({
                       mcVersion: version.mcVersion,
                       loader,
                       targetLang: task.targetLang,
+                      langFormat: (version.langFormat === "lang" ? "lang" : "json") as
+                        | "lang"
+                        | "json",
                     }
                   : null;
 
@@ -335,7 +364,9 @@ export default async function TasksPage({
                     title={title}
                     isActive={isActive}
                     canManage
-                    ownsGeneratedArtifact={ownsGeneratedArtifact}
+                    canWithdrawArtifact={canWithdrawArtifact}
+                    withdrawRemainingMinutes={withdrawRemainingMinutes}
+                    withdrawBlockedReason={withdrawBlockedReason}
                     mergeItem={mergeItem}
                   />
                 </li>

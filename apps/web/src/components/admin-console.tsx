@@ -89,6 +89,7 @@ interface AdminArtifactItem {
   isPublic: boolean;
   packCached: boolean;
   downloadCount: number;
+  reuseCount?: number;
   creator: ArtifactCreator | null;
   createdAt: string;
 }
@@ -137,6 +138,7 @@ interface AdminUserItem {
   banned: boolean;
   banReason: string | null;
   taskCount: number;
+  reusedTaskCount?: number;
   artifactCount: number;
   totalTokens?: number;
   createdAt: string;
@@ -151,6 +153,7 @@ interface ReindexReport {
   scannedArtifacts: number;
   normalizedVersions: number;
   alignedDisplayNames: number;
+  backfilledCreators: number;
   deduplicatedGroups: number;
   deduplicatedReplicas: number;
   verifiedR2Bundles: number;
@@ -182,10 +185,12 @@ export function AdminConsole() {
   const userModalTitleId = useId();
   const reindexModalRef = useRef<HTMLDialogElement>(null);
   const reindexModalTitleId = useId();
+  const retranslateModalRef = useRef<HTMLDialogElement>(null);
+  const retranslateModalTitleId = useId();
 
   const [activeTab, setActiveTab] = useState<AdminTab>("artifacts");
   const [overview, setOverview] = useState<OverviewData | null>(null);
-  const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string; taskId?: string } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [loadingTab, setLoadingTab] = useState(false);
 
@@ -195,6 +200,11 @@ export function AdminConsole() {
   const [reindexInvalidatePacks, setReindexInvalidatePacks] = useState(true);
   const [reindexReport, setReindexReport] = useState<ReindexReport | null>(null);
   const [reindexError, setReindexError] = useState<string | null>(null);
+
+  // Admin Manual Retranslate Modal State
+  const [retranslateTarget, setRetranslateTarget] = useState<AdminArtifactItem | null>(null);
+  const [retranslateNotes, setRetranslateNotes] = useState("");
+  const [retranslateError, setRetranslateError] = useState<string | null>(null);
 
   // Tab 1: Artifacts
   const [artifacts, setArtifacts] = useState<AdminArtifactItem[]>([]);
@@ -244,8 +254,8 @@ export function AdminConsole() {
   const [modalArtifactTotal, setModalArtifactTotal] = useState(0);
   const [modalArtifactPage, setModalArtifactPage] = useState(1);
 
-  const flash = (kind: "ok" | "err", text: string) => {
-    setNotice({ kind, text });
+  const flash = (kind: "ok" | "err", text: string, taskId?: string) => {
+    setNotice({ kind, text, taskId });
   };
 
   const switchTab = (next: AdminTab) => {
@@ -570,6 +580,44 @@ export function AdminConsole() {
     }
   };
 
+  const openRetranslateModal = (item: AdminArtifactItem) => {
+    setRetranslateTarget(item);
+    setRetranslateNotes("");
+    setRetranslateError(null);
+    retranslateModalRef.current?.showModal();
+  };
+
+  const confirmRetranslateArtifact = async () => {
+    if (!retranslateTarget) return;
+    setBusyId(`retranslate:${retranslateTarget.artifactId}`);
+    setRetranslateError(null);
+    try {
+      const res = await fetch(`/api/admin/artifacts/${retranslateTarget.artifactId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "retranslate",
+          userNotes: retranslateNotes.trim() || undefined,
+        }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.message ?? "触发重新翻译失败");
+      retranslateModalRef.current?.close();
+      flash(
+        "ok",
+        body.message ?? `已派发「${retranslateTarget.displayName}」重新翻译任务`,
+        typeof body.taskId === "string" ? body.taskId : undefined,
+      );
+      await refreshAllVisible();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "触发重新翻译失败";
+      setRetranslateError(msg);
+      flash("err", msg);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const deleteArtifact = async (item: AdminArtifactItem) => {
     if (!window.confirm(`确定彻底删除 ${item.displayName} v${item.modVersion} 的翻译成品与存储文件吗？`)) {
       return;
@@ -808,13 +856,22 @@ export function AdminConsole() {
                 : "color-mix(in oklab, var(--success) 8%, transparent)",
           }}
         >
-          <span className="flex items-center gap-2">
+          <span className="flex flex-wrap items-center gap-2">
             {notice.kind === "ok" ? (
               <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
             ) : (
               <XCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
             )}
             <span>{notice.text}</span>
+            {notice.taskId && (
+              <Link
+                href={`/tasks/${notice.taskId}`}
+                className="font-semibold underline"
+                style={{ color: "inherit" }}
+              >
+                查看翻译进度 →
+              </Link>
+            )}
           </span>
           <button
             type="button"
@@ -869,7 +926,7 @@ export function AdminConsole() {
             >
               <span className="flex items-center gap-2 font-medium">
                 <UserRound className="h-4 w-4" style={{ color: "var(--brand)" }} aria-hidden="true" />
-                <span>当前仅查看用户「{artifactUserFilter.label}」的关联成品</span>
+                <span>当前仅查看用户「{artifactUserFilter.label}」首次贡献的成品</span>
               </span>
               <div className="flex items-center gap-2">
                 <button
@@ -966,8 +1023,11 @@ export function AdminConsole() {
                         {LOADER_LABELS[item.loader]} · MC {item.mcVersion}
                       </span>
                       <span style={{ color: "var(--text-muted)" }}>
-                        {item.entryCount} 条 · {item.downloadCount} 下载 ·{" "}
-                        {item.packCached ? "ZIP已缓存" : "按需重打"} ·{" "}
+                        {item.entryCount} 条 · {item.downloadCount} 下载
+                        {typeof item.reuseCount === "number" && item.reuseCount > 0
+                          ? ` · 复用 ${item.reuseCount} 次`
+                          : ""}{" "}
+                        · {item.packCached ? "ZIP已缓存" : "按需重打"} ·{" "}
                         <time dateTime={item.createdAt}>
                           {formatDateTimeCN(item.createdAt, { includeYear: true })}
                         </time>
@@ -990,7 +1050,7 @@ export function AdminConsole() {
                       </span>
                     </p>
 
-                    {/* Clickable Submitter / Creator Link */}
+                    {/* Clickable First Contributor Link (Provenance) */}
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       {item.creator ? (
                         <button
@@ -1002,9 +1062,10 @@ export function AdminConsole() {
                             backgroundColor: "var(--surface-elevated)",
                             color: "var(--text-primary)",
                           }}
-                          title="点击查看并管理该用户的全部任务与成品"
+                          title="点击查看并管理该首次贡献者的任务与成品"
                         >
                           <UserRound className="h-3.5 w-3.5" style={{ color: "var(--brand)" }} aria-hidden="true" />
+                          <span style={{ color: "var(--text-muted)" }}>首次贡献：</span>
                           <span>{item.creator.name}</span>
                           <span className="font-mono" style={{ color: "var(--text-muted)" }}>
                             ({item.creator.email})
@@ -1022,7 +1083,7 @@ export function AdminConsole() {
                           )}
                         </button>
                       ) : (
-                        <span style={{ color: "var(--text-muted)" }}>提交者：匿名 / 系统</span>
+                        <span style={{ color: "var(--text-muted)" }}>首次贡献者：匿名 / 系统</span>
                       )}
                     </div>
                   </div>
@@ -1045,6 +1106,16 @@ export function AdminConsole() {
                           <span>公开</span>
                         </>
                       )}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === `retranslate:${item.artifactId}`}
+                      onClick={() => openRetranslateModal(item)}
+                      className="btn-secondary min-h-9 px-3 text-xs"
+                      style={{ borderColor: "var(--brand)", color: "var(--brand)" }}
+                    >
+                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>重新翻译</span>
                     </button>
                     <button
                       type="button"
@@ -1621,7 +1692,11 @@ export function AdminConsole() {
                           </span>
                         )}
                         <span style={{ color: "var(--text-muted)" }}>
-                          提交任务：{u.taskCount} 次 · 关联成品：{u.artifactCount ?? 0} 个 · 注册于{" "}
+                          首次贡献成品：{u.artifactCount ?? 0} 个 · 任务记录：{u.taskCount} 次
+                          {typeof u.reusedTaskCount === "number" && u.reusedTaskCount > 0
+                            ? `（含复用 ${u.reusedTaskCount}）`
+                            : ""}{" "}
+                          · 注册于{" "}
                           <time dateTime={u.createdAt}>
                             {formatDateTimeCN(u.createdAt, { includeYear: true })}
                           </time>
@@ -1766,9 +1841,13 @@ export function AdminConsole() {
               </div>
               {inspectedUser && (
                 <p className="text-xs sm:text-sm" style={{ color: "var(--text-muted)" }}>
-                  <span className="font-mono">{inspectedUser.email}</span> · 任务{" "}
-                  {inspectedUser.taskCount} · 成品 {inspectedUser.artifactCount} ·{" "}
-                  {(inspectedUser.totalTokens ?? 0).toLocaleString()} Tokens
+                  <span className="font-mono">{inspectedUser.email}</span> · 首次贡献成品{" "}
+                  {inspectedUser.artifactCount} · 任务 {inspectedUser.taskCount}
+                  {typeof inspectedUser.reusedTaskCount === "number" &&
+                  inspectedUser.reusedTaskCount > 0
+                    ? `（复用 ${inspectedUser.reusedTaskCount}）`
+                    : ""}{" "}
+                  · {(inspectedUser.totalTokens ?? 0).toLocaleString()} Tokens
                 </p>
               )}
             </div>
@@ -1884,7 +1963,7 @@ export function AdminConsole() {
               className="tab-item text-sm"
             >
               <Package className="h-4 w-4" aria-hidden="true" />
-              <span>关联成品 ({inspectedUser?.artifactCount ?? modalArtifactTotal})</span>
+              <span>首次贡献成品 ({inspectedUser?.artifactCount ?? modalArtifactTotal})</span>
             </button>
           </div>
 
@@ -2063,6 +2142,16 @@ export function AdminConsole() {
                         </button>
                         <button
                           type="button"
+                          disabled={busyId === `retranslate:${item.artifactId}`}
+                          onClick={() => openRetranslateModal(item)}
+                          className="btn-secondary min-h-8 px-2.5 py-1 text-xs"
+                          style={{ borderColor: "var(--brand)", color: "var(--brand)" }}
+                        >
+                          <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>重翻</span>
+                        </button>
+                        <button
+                          type="button"
                           disabled={busyId === `rebuild:${item.artifactId}`}
                           onClick={() => rebuildArtifactPack(item)}
                           className="btn-secondary min-h-8 px-2.5 py-1 text-xs"
@@ -2221,9 +2310,10 @@ export function AdminConsole() {
                   <dd className="font-bold tabular-nums">{reindexReport.scannedArtifacts}</dd>
                 </div>
                 <div>
-                  <dt style={{ color: "var(--text-muted)" }}>规范化元数据</dt>
+                  <dt style={{ color: "var(--text-muted)" }}>规范化与溯源</dt>
                   <dd className="font-bold tabular-nums">
-                    {reindexReport.normalizedVersions}（名称对齐 {reindexReport.alignedDisplayNames}）
+                    更新 {reindexReport.normalizedVersions} · 回填贡献人{" "}
+                    {reindexReport.backfilledCreators}
                   </dd>
                 </div>
                 <div>
@@ -2279,6 +2369,116 @@ export function AdminConsole() {
                 <>
                   <Database className="h-4 w-4" aria-hidden="true" />
                   <span>开始重新索引</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </dialog>
+      {/* Admin Manual Retranslate Artifact Modal (<dialog>) */}
+      <dialog
+        ref={retranslateModalRef}
+        aria-labelledby={retranslateModalTitleId}
+        onClose={() => setRetranslateTarget(null)}
+        className="modal-dialog"
+      >
+        <div className="space-y-4 p-5 sm:p-6">
+          <div
+            className="flex items-start justify-between gap-3 border-b pb-3.5"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <div className="min-w-0">
+              <h2 id={retranslateModalTitleId} className="text-lg font-bold">
+                手动触发重新翻译
+              </h2>
+              {retranslateTarget && (
+                <p className="mt-0.5 truncate text-xs sm:text-sm" style={{ color: "var(--text-muted)" }}>
+                  {retranslateTarget.displayName} v{retranslateTarget.modVersion}（
+                  {retranslateTarget.entryCount.toLocaleString()} 条词条）
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => retranslateModalRef.current?.close()}
+              aria-label="关闭重翻窗口"
+              className="inline-flex min-h-9 min-w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border"
+              style={{
+                borderColor: "var(--border-subtle)",
+                backgroundColor: "var(--surface-elevated)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          <p className="text-xs leading-relaxed sm:text-sm" style={{ color: "var(--text-secondary)" }}>
+            将直接读取 R2 中持久化的英文原文，使用最新标准词库与 AI 模型重新翻译并
+            <strong>原地更新当前成品</strong>（保留下载量、复用链接与首次贡献者溯源，无需重新上传 JAR）。
+          </p>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="admin-retranslate-notes"
+              className="block text-xs font-semibold"
+              style={{ color: "var(--text-muted)" }}
+            >
+              补充翻译说明（可选，最多 400 字）
+            </label>
+            <textarea
+              id="admin-retranslate-notes"
+              rows={3}
+              maxLength={400}
+              value={retranslateNotes}
+              onChange={(e) => setRetranslateNotes(e.target.value)}
+              placeholder="例如：这是工业科技类模组，请采用社区习惯译名，保留专有缩写…"
+              className="field-input w-full rounded-xl px-3 py-2 text-sm"
+            />
+          </div>
+
+          {retranslateError && (
+            <div
+              role="alert"
+              className="rounded-xl border px-3 py-2 text-xs font-medium"
+              style={{
+                borderColor: "var(--danger)",
+                color: "var(--danger)",
+                backgroundColor: "color-mix(in oklab, var(--danger) 8%, transparent)",
+              }}
+            >
+              {retranslateError}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              disabled={Boolean(
+                retranslateTarget && busyId === `retranslate:${retranslateTarget.artifactId}`,
+              )}
+              onClick={() => retranslateModalRef.current?.close()}
+              className="btn-secondary text-sm"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={Boolean(
+                !retranslateTarget || busyId === `retranslate:${retranslateTarget.artifactId}`,
+              )}
+              onClick={confirmRetranslateArtifact}
+              className="btn-primary text-sm"
+            >
+              {retranslateTarget && busyId === `retranslate:${retranslateTarget.artifactId}` ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  <span>正在派发…</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-4 w-4" aria-hidden="true" />
+                  <span>立即重新翻译</span>
                 </>
               )}
             </button>

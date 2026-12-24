@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { and, asc, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, isNotNull, or, sql } from "drizzle-orm";
 import {
   getDb,
   mods,
@@ -30,13 +30,21 @@ export async function GET(request: Request) {
     conditions.push(eq(translationArtifacts.isPublic, false));
   }
 
+  // Strictly match artifacts FIRST CONTRIBUTED by this user (never mix in artifacts they merely reused)
   if (userId) {
     conditions.push(
-      sql`EXISTS (
-        SELECT 1 FROM ${translationTasks} t
-        WHERE t.artifact_id = ${translationArtifacts.id}
-          AND t.user_id = ${userId}
-      )`,
+      or(
+        eq(translationArtifacts.createdByUserId, userId),
+        and(
+          sql`${translationArtifacts.createdByUserId} IS NULL`,
+          sql`EXISTS (
+            SELECT 1 FROM ${translationTasks} t
+            WHERE t.artifact_id = ${translationArtifacts.id}
+              AND t.status = 'completed'
+              AND t.user_id = ${userId}
+          )`,
+        )!,
+      )!,
     );
   }
 
@@ -46,13 +54,10 @@ export async function GET(request: Request) {
       or(
         ilike(modVersions.displayName, pattern),
         ilike(modVersions.modId, pattern),
+        ilike(modVersions.modVersion, pattern),
         ilike(modVersions.mcVersion, pattern),
-        sql`EXISTS (
-          SELECT 1 FROM ${translationTasks} t
-          INNER JOIN "user" u ON u.id = t.user_id
-          WHERE t.artifact_id = ${translationArtifacts.id}
-            AND (u.name ILIKE ${pattern} OR u.email ILIKE ${pattern})
-        )`,
+        ilike(user.name, pattern),
+        ilike(user.email, pattern),
       )!,
     );
   }
@@ -63,11 +68,17 @@ export async function GET(request: Request) {
     .select({ count: sql<number>`count(*)::int` })
     .from(translationArtifacts)
     .innerJoin(modVersions, eq(translationArtifacts.modVersionId, modVersions.id))
+    .leftJoin(user, eq(translationArtifacts.createdByUserId, user.id))
     .where(whereClause);
 
   const rows = await db
     .select({
       artifactId: translationArtifacts.id,
+      createdByUserId: translationArtifacts.createdByUserId,
+      creatorName: user.name,
+      creatorEmail: user.email,
+      creatorRole: user.role,
+      creatorBanned: user.banned,
       modId: modVersions.modId,
       displayName: modVersions.displayName,
       loader: modVersions.loader,
@@ -84,14 +95,14 @@ export async function GET(request: Request) {
     .from(translationArtifacts)
     .innerJoin(modVersions, eq(translationArtifacts.modVersionId, modVersions.id))
     .innerJoin(mods, eq(modVersions.modRecordId, mods.id))
+    .leftJoin(user, eq(translationArtifacts.createdByUserId, user.id))
     .where(whereClause)
     .orderBy(desc(translationArtifacts.createdAt))
     .limit(limit)
     .offset(offset);
 
-  // Resolve creator user for each returned artifact (preferring the original 'completed' task)
   const artifactIds = rows.map((r) => r.artifactId);
-  const creatorMap = new Map<
+  const fallbackCreatorMap = new Map<
     string,
     {
       id: string;
@@ -102,31 +113,54 @@ export async function GET(request: Request) {
       taskId: string;
     }
   >();
+  const reuseCountMap = new Map<string, number>();
 
   if (artifactIds.length > 0) {
-    const taskUsers = await db
-      .select({
-        artifactId: translationTasks.artifactId,
-        taskId: translationTasks.id,
-        status: translationTasks.status,
-        createdAt: translationTasks.createdAt,
-        userId: user.id,
-        userName: user.name,
-        userEmail: user.email,
-        userRole: user.role,
-        userBanned: user.banned,
-      })
-      .from(translationTasks)
-      .innerJoin(user, eq(translationTasks.userId, user.id))
-      .where(inArray(translationTasks.artifactId, artifactIds))
-      .orderBy(
-        sql`CASE WHEN ${translationTasks.status} = 'completed' THEN 0 ELSE 1 END`,
-        asc(translationTasks.createdAt),
-      );
+    const missingCreatorIds = rows
+      .filter((r) => !r.createdByUserId)
+      .map((r) => r.artifactId);
 
-    for (const tu of taskUsers) {
-      if (tu.artifactId && !creatorMap.has(tu.artifactId)) {
-        creatorMap.set(tu.artifactId, {
+    const [fallbackRows, reuseRows] = await Promise.all([
+      missingCreatorIds.length > 0
+        ? db
+            .select({
+              artifactId: translationTasks.artifactId,
+              taskId: translationTasks.id,
+              status: translationTasks.status,
+              createdAt: translationTasks.createdAt,
+              userId: user.id,
+              userName: user.name,
+              userEmail: user.email,
+              userRole: user.role,
+              userBanned: user.banned,
+            })
+            .from(translationTasks)
+            .innerJoin(user, eq(translationTasks.userId, user.id))
+            .where(inArray(translationTasks.artifactId, missingCreatorIds))
+            .orderBy(
+              sql`CASE WHEN ${translationTasks.status} = 'completed' THEN 0 ELSE 1 END`,
+              asc(translationTasks.createdAt),
+            )
+        : Promise.resolve([]),
+      db
+        .select({
+          artifactId: translationTasks.artifactId,
+          reuseCount: sql<number>`count(*)::int`,
+        })
+        .from(translationTasks)
+        .where(
+          and(
+            inArray(translationTasks.artifactId, artifactIds),
+            eq(translationTasks.status, "reused_artifact"),
+            isNotNull(translationTasks.artifactId),
+          ),
+        )
+        .groupBy(translationTasks.artifactId),
+    ]);
+
+    for (const tu of fallbackRows) {
+      if (tu.artifactId && !fallbackCreatorMap.has(tu.artifactId)) {
+        fallbackCreatorMap.set(tu.artifactId, {
           id: tu.userId,
           name: tu.userName,
           email: tu.userEmail,
@@ -136,14 +170,46 @@ export async function GET(request: Request) {
         });
       }
     }
+
+    for (const rr of reuseRows) {
+      if (rr.artifactId) {
+        reuseCountMap.set(rr.artifactId, rr.reuseCount);
+      }
+    }
   }
 
   return NextResponse.json({
     total: countRow?.count ?? 0,
-    items: rows.map((r) => ({
-      ...r,
-      creator: creatorMap.get(r.artifactId) ?? null,
-      createdAt: r.createdAt.toISOString(),
-    })),
+    items: rows.map((r) => {
+      const directCreator =
+        r.createdByUserId && r.creatorName && r.creatorEmail
+          ? {
+              id: r.createdByUserId,
+              name: r.creatorName,
+              email: r.creatorEmail,
+              role: (r.creatorRole === "admin" ? "admin" : "user") as "user" | "admin",
+              banned: Boolean(r.creatorBanned),
+              taskId: "",
+            }
+          : null;
+
+      return {
+        artifactId: r.artifactId,
+        modId: r.modId,
+        displayName: r.displayName,
+        loader: r.loader,
+        modVersion: r.modVersion,
+        mcVersion: r.mcVersion,
+        targetLang: r.targetLang,
+        entryCount: r.entryCount,
+        qualityStatus: r.qualityStatus,
+        isPublic: r.isPublic,
+        packCached: r.packCached,
+        downloadCount: r.downloadCount,
+        reuseCount: reuseCountMap.get(r.artifactId) ?? 0,
+        creator: directCreator ?? fallbackCreatorMap.get(r.artifactId) ?? null,
+        createdAt: r.createdAt.toISOString(),
+      };
+    }),
   });
 }

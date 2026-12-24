@@ -141,6 +141,10 @@ export const translationArtifacts = pgTable(
     modVersionId: uuid("mod_version_id")
       .notNull()
       .references(() => modVersions.id, { onDelete: "cascade" }),
+    /** First contributor who originally generated this public artifact (used for admin provenance & withdraw window) */
+    createdByUserId: text("created_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
     targetLang: text("target_lang").notNull().default("zh_cn"),
     /** Persisted permanently in R2 langs/<artifactId>/<targetLang>.json */
     langR2Key: text("lang_r2_key").notNull(),
@@ -162,6 +166,7 @@ export const translationArtifacts = pgTable(
       table.targetLang,
     ),
     index("translation_artifacts_public_created_idx").on(table.isPublic, table.createdAt),
+    index("translation_artifacts_created_by_idx").on(table.createdByUserId),
   ],
 );
 

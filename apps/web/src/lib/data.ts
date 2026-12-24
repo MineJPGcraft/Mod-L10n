@@ -1,4 +1,4 @@
-import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
 import {
   buildResourcePackZip,
   resolvePackFormatRange,
@@ -12,6 +12,7 @@ import {
   translationTasks,
 } from "@mod-l10n/db";
 import {
+  ARTIFACT_WITHDRAW_WINDOW_MINUTES,
   compareMcVersionsDesc,
   normalizeModGroupKey,
   normalizeModVersionKey,
@@ -492,6 +493,219 @@ export async function getTaskOwnershipInfo(taskId: string): Promise<{
     status: row.status as TaskStatus,
     artifactId: row.artifactId,
   };
+}
+
+export interface ArtifactWithdrawEligibility {
+  canWithdraw: boolean;
+  remainingMinutes: number | null;
+  reason: string | null;
+}
+
+const WITHDRAW_WINDOW_MS = ARTIFACT_WITHDRAW_WINDOW_MINUTES * 60 * 1000;
+
+/**
+ * Evaluates whether a user is allowed to withdraw & delete a generated public artifact
+ * when deleting their own task (Model A: short time window + no reuse by other users,
+ * with no download-count restriction). Admins are always permitted.
+ */
+export async function evaluateArtifactWithdrawEligibility(params: {
+  artifactId: string;
+  taskId: string;
+  userId: string | null;
+  isAdmin: boolean;
+}): Promise<ArtifactWithdrawEligibility> {
+  if (params.isAdmin) {
+    return { canWithdraw: true, remainingMinutes: null, reason: null };
+  }
+
+  const db = getDb();
+  const [artifact] = await db
+    .select({
+      id: translationArtifacts.id,
+      createdByUserId: translationArtifacts.createdByUserId,
+      createdAt: translationArtifacts.createdAt,
+    })
+    .from(translationArtifacts)
+    .where(eq(translationArtifacts.id, params.artifactId))
+    .limit(1);
+
+  if (!artifact) {
+    return { canWithdraw: false, remainingMinutes: null, reason: "对应成品已不存在" };
+  }
+
+  // Verify original contributor ownership
+  if (artifact.createdByUserId) {
+    if (!params.userId || artifact.createdByUserId !== params.userId) {
+      return {
+        canWithdraw: false,
+        remainingMinutes: null,
+        reason: "仅首次贡献该汉化包的用户可在撤回期内删除成品",
+      };
+    }
+  } else {
+    // Legacy artifact before created_by_user_id backfill: verify this task is its earliest completed task
+    const [earliestCompleted] = await db
+      .select({ id: translationTasks.id, userId: translationTasks.userId })
+      .from(translationTasks)
+      .where(
+        and(
+          eq(translationTasks.artifactId, artifact.id),
+          eq(translationTasks.status, "completed"),
+        ),
+      )
+      .orderBy(asc(translationTasks.createdAt))
+      .limit(1);
+
+    if (
+      !earliestCompleted ||
+      earliestCompleted.id !== params.taskId ||
+      (earliestCompleted.userId && earliestCompleted.userId !== params.userId)
+    ) {
+      return {
+        canWithdraw: false,
+        remainingMinutes: null,
+        reason: "仅首次贡献该汉化包的用户可在撤回期内删除成品",
+      };
+    }
+  }
+
+  // Check if any OTHER user has reused or referenced this artifact
+  if (params.userId) {
+    const [otherUserTask] = await db
+      .select({ id: translationTasks.id })
+      .from(translationTasks)
+      .where(
+        and(
+          eq(translationTasks.artifactId, artifact.id),
+          isNotNull(translationTasks.userId),
+          ne(translationTasks.userId, params.userId),
+        ),
+      )
+      .limit(1);
+
+    if (otherUserTask) {
+      return {
+        canWithdraw: false,
+        remainingMinutes: null,
+        reason: "已有其他玩家复用该汉化包，成品已归入社区公共库；仅可删除你的个人任务记录",
+      };
+    }
+  }
+
+  // Check short withdrawal time window (no download-count restriction)
+  const elapsedMs = Date.now() - artifact.createdAt.getTime();
+  if (elapsedMs > WITHDRAW_WINDOW_MS) {
+    return {
+      canWithdraw: false,
+      remainingMinutes: 0,
+      reason: `已超过生成后 ${ARTIFACT_WITHDRAW_WINDOW_MINUTES} 分钟撤回期，成品已归入社区公共库；仅可删除你的个人任务记录`,
+    };
+  }
+
+  const remainingMinutes = Math.max(
+    1,
+    Math.ceil((WITHDRAW_WINDOW_MS - elapsedMs) / (60 * 1000)),
+  );
+  return {
+    canWithdraw: true,
+    remainingMinutes,
+    reason: null,
+  };
+}
+
+/**
+ * Batch-computes withdraw eligibility for a list of artifacts on the `/tasks` page.
+ */
+export async function getArtifactWithdrawEligibilityMap(params: {
+  tasks: Array<{ id: string; status: string; artifactId: string | null }>;
+  userId: string;
+  isAdmin: boolean;
+}): Promise<Map<string, ArtifactWithdrawEligibility>> {
+  const result = new Map<string, ArtifactWithdrawEligibility>();
+  const completedArtifactIds = [
+    ...new Set(
+      params.tasks
+        .filter((t) => t.status === "completed" && t.artifactId)
+        .map((t) => t.artifactId!),
+    ),
+  ];
+
+  if (completedArtifactIds.length === 0) return result;
+
+  if (params.isAdmin) {
+    for (const id of completedArtifactIds) {
+      result.set(id, { canWithdraw: true, remainingMinutes: null, reason: null });
+    }
+    return result;
+  }
+
+  const db = getDb();
+  const [artifactRows, otherUserRows] = await Promise.all([
+    db
+      .select({
+        id: translationArtifacts.id,
+        createdByUserId: translationArtifacts.createdByUserId,
+        createdAt: translationArtifacts.createdAt,
+      })
+      .from(translationArtifacts)
+      .where(inArray(translationArtifacts.id, completedArtifactIds)),
+    db
+      .select({
+        artifactId: translationTasks.artifactId,
+      })
+      .from(translationTasks)
+      .where(
+        and(
+          inArray(translationTasks.artifactId, completedArtifactIds),
+          isNotNull(translationTasks.userId),
+          ne(translationTasks.userId, params.userId),
+        ),
+      ),
+  ]);
+
+  const reusedByOthers = new Set(
+    otherUserRows.map((r) => r.artifactId).filter((x): x is string => Boolean(x)),
+  );
+  const now = Date.now();
+
+  for (const art of artifactRows) {
+    if (art.createdByUserId && art.createdByUserId !== params.userId) {
+      result.set(art.id, {
+        canWithdraw: false,
+        remainingMinutes: null,
+        reason: "该成品由其他用户首次贡献，仅可删除你的个人任务记录",
+      });
+      continue;
+    }
+    if (reusedByOthers.has(art.id)) {
+      result.set(art.id, {
+        canWithdraw: false,
+        remainingMinutes: null,
+        reason: "已有其他玩家复用该汉化包，成品已归入社区公共库；仅可删除你的个人任务记录",
+      });
+      continue;
+    }
+    const elapsedMs = now - art.createdAt.getTime();
+    if (elapsedMs > WITHDRAW_WINDOW_MS) {
+      result.set(art.id, {
+        canWithdraw: false,
+        remainingMinutes: 0,
+        reason: `已超过生成后 ${ARTIFACT_WITHDRAW_WINDOW_MINUTES} 分钟撤回期，成品已归入社区公共库；仅可删除你的个人任务记录`,
+      });
+      continue;
+    }
+    const remainingMinutes = Math.max(
+      1,
+      Math.ceil((WITHDRAW_WINDOW_MS - elapsedMs) / (60 * 1000)),
+    );
+    result.set(art.id, {
+      canWithdraw: true,
+      remainingMinutes,
+      reason: null,
+    });
+  }
+
+  return result;
 }
 
 export async function getArtifactDetail(artifactId: string) {

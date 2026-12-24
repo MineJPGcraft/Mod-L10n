@@ -14,7 +14,11 @@ import {
 } from "@mod-l10n/shared";
 import { getR2Storage } from "@mod-l10n/storage";
 import { getCurrentUserWithRole } from "@/lib/admin";
-import { getTaskOwnershipInfo, getTaskSnapshot } from "@/lib/data";
+import {
+  evaluateArtifactWithdrawEligibility,
+  getTaskOwnershipInfo,
+  getTaskSnapshot,
+} from "@/lib/data";
 
 export async function GET(
   _request: Request,
@@ -115,52 +119,58 @@ export async function DELETE(
   const storage = getR2Storage();
   let artifactDeleted = false;
 
-  // Optionally delete the generated public artifact ONLY when this user's completed task produced it
+  // Optionally withdraw & delete the generated public artifact ONLY when eligible:
+  // admin, or original contributor within the short withdrawal window and with no reuse by other users.
   if (wantDeleteArtifact && task.status === "completed" && task.artifactId) {
-    const otherCompleted = await db
-      .select({ id: translationTasks.id })
-      .from(translationTasks)
-      .where(
-        and(
-          eq(translationTasks.artifactId, task.artifactId),
-          eq(translationTasks.status, "completed"),
-          ne(translationTasks.id, task.id),
-        ),
-      )
+    const eligibility = await evaluateArtifactWithdrawEligibility({
+      artifactId: task.artifactId,
+      taskId: task.id,
+      userId: currentUser?.id ?? null,
+      isAdmin,
+    });
+
+    if (!eligibility.canWithdraw) {
+      return NextResponse.json(
+        {
+          errorCode: ERROR_CODES.FORBIDDEN,
+          message:
+            eligibility.reason ??
+            "该成品已归入社区公共库，无法删除；如需清理个人记录请取消勾选删除成品",
+        },
+        { status: 409 },
+      );
+    }
+
+    const [artifact] = await db
+      .select({
+        id: translationArtifacts.id,
+        langR2Key: translationArtifacts.langR2Key,
+        packR2Key: translationArtifacts.packR2Key,
+      })
+      .from(translationArtifacts)
+      .where(eq(translationArtifacts.id, task.artifactId))
       .limit(1);
 
-    if (otherCompleted.length === 0 || isAdmin) {
-      const [artifact] = await db
-        .select({
-          id: translationArtifacts.id,
-          langR2Key: translationArtifacts.langR2Key,
-          packR2Key: translationArtifacts.packR2Key,
-        })
+    if (artifact) {
+      const otherLangRefs = await db
+        .select({ id: translationArtifacts.id })
         .from(translationArtifacts)
-        .where(eq(translationArtifacts.id, task.artifactId))
+        .where(
+          and(
+            eq(translationArtifacts.langR2Key, artifact.langR2Key),
+            ne(translationArtifacts.id, artifact.id),
+          ),
+        )
         .limit(1);
 
-      if (artifact) {
-        const otherLangRefs = await db
-          .select({ id: translationArtifacts.id })
-          .from(translationArtifacts)
-          .where(
-            and(
-              eq(translationArtifacts.langR2Key, artifact.langR2Key),
-              ne(translationArtifacts.id, artifact.id),
-            ),
-          )
-          .limit(1);
-
-        if (otherLangRefs.length === 0) {
-          await storage.deleteObject(artifact.langR2Key).catch(() => {});
-        }
-        if (artifact.packR2Key) {
-          await storage.deleteObject(artifact.packR2Key).catch(() => {});
-        }
-        await db.delete(translationArtifacts).where(eq(translationArtifacts.id, artifact.id));
-        artifactDeleted = true;
+      if (otherLangRefs.length === 0) {
+        await storage.deleteObject(artifact.langR2Key).catch(() => {});
       }
+      if (artifact.packR2Key) {
+        await storage.deleteObject(artifact.packR2Key).catch(() => {});
+      }
+      await db.delete(translationArtifacts).where(eq(translationArtifacts.id, artifact.id));
+      artifactDeleted = true;
     }
   }
 

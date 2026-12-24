@@ -137,6 +137,7 @@ export async function runAgentFallbackJob(
       langFormat: version.langFormat === "lang" ? "lang" : "json",
       iconBytes: initialParse.metadata?.iconBytes ?? null,
       tmpR2Key: task.tmpR2Key,
+      createdByUserId: task.userId,
       abortSignal: monitor.signal,
       result,
     });

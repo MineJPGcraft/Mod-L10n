@@ -63,7 +63,7 @@
 | `@mod-l10n/translator` | `packages/translator/src/agent-fallback.ts` | `runAgentFallbackPipeline`（隔离目录、敏感环境变量清洗、外部沙箱命令钩子 + 内置只读探索 Agent + 嵌套 JAR 展开 + `AbortSignal` 中止） |
 | `@mod-l10n/worker` | `apps/worker/src/index.ts` & `jobs/*.ts` | 4 条 `pg-boss` 队列调度、`cancellation.ts` 实时取消监控、`parse.ts`（非模组拦截 / 内置中文直提 / 每日词条限额校验）、`parse-worker-thread.ts`（>4MB 卸载 SHA-256）、`finalize-artifact.ts` 公共落库、优雅停机 |
 | `@mod-l10n/web` | `apps/web/src/proxy.ts` & `src/lib/*` | Next.js 16 Proxy 安全头/防缓存/SSE 透传、Better Auth Casdoor OIDC（含每次登录自动同步姓名/邮箱/头像）、管理员守卫 `requireAdmin()` / `getCurrentUserWithRole()`、`quota.ts` 三维度配额统计、`datetime.ts` 东八区格式化、`ensureArtifactPackDownloadUrl` |
-| `@mod-l10n/web` | `apps/web/src/app/**` & `src/components/*` | 资源广场 SSR（按模组名聚合分页 + `/mods/[...slug]` 按模组版本下载并自选目标游戏资源包版本 + `/artifacts/[id]` 单版本词条预览）、上传工作台（自定义翻译说明 + `QuotaPanel` 三合一额度提示）、任务列表与详情（实时取消、删除任务/成品、内置中文提示）、全局多模组合并托盘（`PackBuilderContext`/`PackBuilderTray` + 兼容提示）、`/admin` 管理控制台（成品/任务/用户双向联动详情弹窗、手动一键重新索引全部成品 `POST /api/admin/artifacts/reindex`）及 MCJPG 社区品牌文案与 `/logo.png` |
+| `@mod-l10n/web` | `apps/web/src/app/**` & `src/components/*` | 资源广场 SSR（按模组名聚合分页 + `/mods/[...slug]` 按模组版本下载并自选目标游戏资源包版本 + `/artifacts/[id]` 单版本词条预览）、上传工作台（自定义翻译说明 + `QuotaPanel` 三合一额度提示）、任务列表与详情（实时取消、删除个人记录与 30 分钟无复用撤回窗口、内置中文提示）、全局多模组合并托盘（`PackBuilderContext`/`PackBuilderTray` + 兼容提示）、`/admin` 管理控制台（基于 `created_by_user_id` 绑定首次贡献人溯源、成品原地手动重翻 `action: "retranslate"`、一键重新索引与贡献人回填 `POST /api/admin/artifacts/reindex`）及 MCJPG 社区品牌文案与 `/logo.png` |
 
 ---
 

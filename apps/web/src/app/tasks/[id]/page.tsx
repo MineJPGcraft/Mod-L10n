@@ -7,7 +7,11 @@ import { SignInButton } from "@/components/sign-in-button";
 import { TaskMonitor } from "@/components/task-monitor";
 import { getCurrentUserWithRole } from "@/lib/admin";
 import { isCasdoorConfigured } from "@/lib/auth";
-import { getTaskOwnershipInfo, getTaskSnapshot } from "@/lib/data";
+import {
+  evaluateArtifactWithdrawEligibility,
+  getTaskOwnershipInfo,
+  getTaskSnapshot,
+} from "@/lib/data";
 
 export const metadata: Metadata = {
   title: "任务进度",
@@ -80,9 +84,19 @@ export default async function TaskDetailPage({
   }
 
   const canManage = isOwner || isAdmin || (!ownership.userId && env.ALLOW_ANONYMOUS_UPLOAD);
-  const ownsGeneratedArtifact = Boolean(
-    canManage && ownership.status === "completed" && ownership.artifactId,
-  );
+  const withdrawEligibility =
+    canManage && ownership.status === "completed" && ownership.artifactId
+      ? await evaluateArtifactWithdrawEligibility({
+          artifactId: ownership.artifactId,
+          taskId: id,
+          userId: currentUser?.id ?? null,
+          isAdmin,
+        }).catch(() => ({
+          canWithdraw: false,
+          remainingMinutes: null,
+          reason: "成品已归入社区公共库，仅可删除你的个人任务记录",
+        }))
+      : null;
   const safeSnapshot =
     ownership.userId && !isOwner && !isAdmin ? { ...snapshot, userNotes: null } : snapshot;
 
@@ -99,7 +113,13 @@ export default async function TaskDetailPage({
       <TaskMonitor
         initialTask={safeSnapshot}
         canManage={canManage}
-        ownsGeneratedArtifact={ownsGeneratedArtifact}
+        canWithdrawArtifact={Boolean(withdrawEligibility?.canWithdraw)}
+        withdrawRemainingMinutes={withdrawEligibility?.remainingMinutes ?? null}
+        withdrawBlockedReason={
+          withdrawEligibility && !withdrawEligibility.canWithdraw
+            ? withdrawEligibility.reason
+            : null
+        }
       />
     </div>
   );

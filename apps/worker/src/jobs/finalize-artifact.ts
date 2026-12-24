@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { buildResourcePackZip, type LangFormat } from "@mod-l10n/core";
 import {
   getDb,
@@ -30,7 +30,8 @@ export interface StoredLangBundle {
 /**
  * Packages translated namespaces into a Minecraft resource pack .zip,
  * uploads both the long-lived langs/ JSON bundle and the packs/ .zip to R2,
- * inserts/updates translation_artifacts, marks the task completed, and cleans tmp/.
+ * inserts/updates translation_artifacts (preserving first contributor attribution),
+ * marks the task completed, and cleans tmp/.
  */
 export async function finalizeTranslationArtifact(params: {
   taskId: string;
@@ -44,6 +45,12 @@ export async function finalizeTranslationArtifact(params: {
   langFormat: LangFormat;
   iconBytes: Uint8Array | null;
   tmpR2Key: string | null;
+  /** First contributor user ID; preserved immutably on updates/retranslations */
+  createdByUserId?: string | null;
+  /** When set (admin retranslation), overwrites this existing artifact's R2 bundle & row in place */
+  targetArtifactId?: string | null;
+  /** Optional existing langR2Key to overwrite in place so deduplicated replicas automatically benefit */
+  existingLangR2Key?: string | null;
   abortSignal?: AbortSignal;
   result: FastTranslationResult;
 }): Promise<string> {
@@ -67,8 +74,10 @@ export async function finalizeTranslationArtifact(params: {
     throw new TaskCancelledError();
   }
 
-  const artifactId = randomUUID();
-  const langR2Key = buildArtifactLangKey(artifactId, params.targetLang);
+  const isInPlaceUpdate = Boolean(params.targetArtifactId);
+  const artifactId = params.targetArtifactId ?? randomUUID();
+  const langR2Key =
+    params.existingLangR2Key ?? buildArtifactLangKey(artifactId, params.targetLang);
   const packR2Key = buildArtifactPackKey(artifactId);
 
   const bundle: StoredLangBundle = {
@@ -113,34 +122,73 @@ export async function finalizeTranslationArtifact(params: {
     }),
   ]);
 
-  const [artifact] = await db
-    .insert(translationArtifacts)
-    .values({
-      id: artifactId,
-      modVersionId: params.modVersionId,
-      targetLang: params.targetLang,
-      langR2Key,
-      packR2Key,
-      entryCount: params.result.totalEntries,
-      glossaryVersion: "v1",
-      qualityStatus: params.result.qualityStatus,
-      qualityWarnings: params.result.qualityWarnings,
-      isPublic: true,
-    })
-    .onConflictDoUpdate({
-      target: [translationArtifacts.modVersionId, translationArtifacts.targetLang],
-      set: {
+  let resolvedArtifactId = artifactId;
+
+  if (isInPlaceUpdate) {
+    await db
+      .update(translationArtifacts)
+      .set({
         langR2Key,
         packR2Key,
         entryCount: params.result.totalEntries,
+        glossaryVersion: "v2",
         qualityStatus: params.result.qualityStatus,
         qualityWarnings: params.result.qualityWarnings,
         updatedAt: new Date(),
-      },
-    })
-    .returning({ id: translationArtifacts.id });
+      })
+      .where(eq(translationArtifacts.id, artifactId));
 
-  const resolvedArtifactId = artifact?.id ?? artifactId;
+    // Also refresh metadata & invalidate stale ZIP cache on any replica artifacts sharing the same langR2Key
+    await db
+      .update(translationArtifacts)
+      .set({
+        packR2Key: null,
+        entryCount: params.result.totalEntries,
+        glossaryVersion: "v2",
+        qualityStatus: params.result.qualityStatus,
+        qualityWarnings: params.result.qualityWarnings,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(translationArtifacts.langR2Key, langR2Key),
+          ne(translationArtifacts.id, artifactId),
+        ),
+      );
+  } else {
+    const contributorId = params.createdByUserId ?? null;
+    const [artifact] = await db
+      .insert(translationArtifacts)
+      .values({
+        id: artifactId,
+        modVersionId: params.modVersionId,
+        createdByUserId: contributorId,
+        targetLang: params.targetLang,
+        langR2Key,
+        packR2Key,
+        entryCount: params.result.totalEntries,
+        glossaryVersion: "v2",
+        qualityStatus: params.result.qualityStatus,
+        qualityWarnings: params.result.qualityWarnings,
+        isPublic: true,
+      })
+      .onConflictDoUpdate({
+        target: [translationArtifacts.modVersionId, translationArtifacts.targetLang],
+        set: {
+          createdByUserId: sql`COALESCE(${translationArtifacts.createdByUserId}, ${contributorId})`,
+          langR2Key,
+          packR2Key,
+          entryCount: params.result.totalEntries,
+          glossaryVersion: "v2",
+          qualityStatus: params.result.qualityStatus,
+          qualityWarnings: params.result.qualityWarnings,
+          updatedAt: new Date(),
+        },
+      })
+      .returning({ id: translationArtifacts.id });
+
+    resolvedArtifactId = artifact?.id ?? artifactId;
+  }
 
   await db
     .update(translationTasks)

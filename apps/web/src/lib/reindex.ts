@@ -1,4 +1,4 @@
-import { desc, eq, sql } from "drizzle-orm";
+import { asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import {
   evaluateCrossFormatKeyCompatibility,
   isReliableModVersion,
@@ -8,6 +8,7 @@ import {
   mods,
   modVersions,
   translationArtifacts,
+  translationTasks,
 } from "@mod-l10n/db";
 import { getR2Storage } from "@mod-l10n/storage";
 import type { StoredLangBundle } from "./data";
@@ -25,6 +26,7 @@ export interface ReindexArtifactsReport {
   scannedArtifacts: number;
   normalizedVersions: number;
   alignedDisplayNames: number;
+  backfilledCreators: number;
   deduplicatedGroups: number;
   deduplicatedReplicas: number;
   verifiedR2Bundles: number;
@@ -88,6 +90,7 @@ export async function reindexAllArtifacts(
     scannedArtifacts: 0,
     normalizedVersions: 0,
     alignedDisplayNames: 0,
+    backfilledCreators: 0,
     deduplicatedGroups: 0,
     deduplicatedReplicas: 0,
     verifiedR2Bundles: 0,
@@ -98,13 +101,18 @@ export async function reindexAllArtifacts(
     durationMs: 0,
   };
 
-  // 1. Idempotently ensure latest deduplication & listing indexes exist
+  // 1. Idempotently ensure latest columns & deduplication/listing indexes exist
+  await db.execute(
+    sql`ALTER TABLE "translation_artifacts" ADD COLUMN IF NOT EXISTS "created_by_user_id" text REFERENCES "user"("id") ON DELETE SET NULL`,
+  );
+
   const indexStatements = [
     sql`CREATE INDEX IF NOT EXISTS "mod_versions_dedup_mod_version_idx" ON "mod_versions" ("mod_id", "mod_version", "lang_format")`,
     sql`CREATE INDEX IF NOT EXISTS "mod_versions_lower_mod_id_version_idx" ON "mod_versions" (lower("mod_id"), lower(btrim("mod_version")), "lang_format")`,
     sql`CREATE INDEX IF NOT EXISTS "mod_versions_lower_mod_id_ver_only_idx" ON "mod_versions" (lower("mod_id"), lower(btrim("mod_version")))`,
     sql`CREATE INDEX IF NOT EXISTS "mod_versions_dedup_meta_idx" ON "mod_versions" ("loader", "mod_id", "mod_version", "mc_version")`,
     sql`CREATE INDEX IF NOT EXISTS "translation_artifacts_public_created_idx" ON "translation_artifacts" ("is_public", "created_at")`,
+    sql`CREATE INDEX IF NOT EXISTS "translation_artifacts_created_by_idx" ON "translation_artifacts" ("created_by_user_id")`,
   ];
 
   for (const stmt of indexStatements) {
@@ -116,6 +124,7 @@ export async function reindexAllArtifacts(
   const rows = await db
     .select({
       artifactId: translationArtifacts.id,
+      createdByUserId: translationArtifacts.createdByUserId,
       modVersionId: modVersions.id,
       modRecordId: mods.id,
       modId: modVersions.modId,
@@ -140,6 +149,44 @@ export async function reindexAllArtifacts(
     .orderBy(desc(translationArtifacts.createdAt));
 
   report.scannedArtifacts = rows.length;
+
+  // 2b. Backfill first contributor (`created_by_user_id`) for legacy artifacts missing it
+  const missingCreatorArtifactIds = rows
+    .filter((r) => !r.createdByUserId)
+    .map((r) => r.artifactId);
+
+  if (missingCreatorArtifactIds.length > 0) {
+    const taskCreators = await db
+      .select({
+        artifactId: translationTasks.artifactId,
+        userId: translationTasks.userId,
+        status: translationTasks.status,
+        createdAt: translationTasks.createdAt,
+      })
+      .from(translationTasks)
+      .where(
+        sql`${inArray(translationTasks.artifactId, missingCreatorArtifactIds)} AND ${isNotNull(translationTasks.userId)}`,
+      )
+      .orderBy(
+        sql`CASE WHEN ${translationTasks.status} = 'completed' THEN 0 ELSE 1 END`,
+        asc(translationTasks.createdAt),
+      );
+
+    const firstCreatorByArtifact = new Map<string, string>();
+    for (const tc of taskCreators) {
+      if (tc.artifactId && tc.userId && !firstCreatorByArtifact.has(tc.artifactId)) {
+        firstCreatorByArtifact.set(tc.artifactId, tc.userId);
+      }
+    }
+
+    await runInBatches([...firstCreatorByArtifact.entries()], CONCURRENCY, async ([artId, uid]) => {
+      await db
+        .update(translationArtifacts)
+        .set({ createdByUserId: uid })
+        .where(eq(translationArtifacts.id, artId));
+      report.backfilledCreators += 1;
+    });
+  }
 
   // Determine canonical displayName per normalized modId (rows are newest-first)
   const canonicalNameByModId = new Map<string, string>();

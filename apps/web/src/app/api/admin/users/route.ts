@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { desc, eq, ilike, or, sql } from "drizzle-orm";
-import { getDb, translationTasks, user } from "@mod-l10n/db";
+import { getDb, translationArtifacts, translationTasks, user } from "@mod-l10n/db";
 import { requireAdmin } from "@/lib/admin";
 
 export async function GET(request: Request) {
@@ -32,7 +32,21 @@ export async function GET(request: Request) {
       banReason: user.banReason,
       createdAt: user.createdAt,
       taskCount: sql<number>`count(${translationTasks.id})::int`,
-      artifactCount: sql<number>`count(DISTINCT ${translationTasks.artifactId}) FILTER (WHERE ${translationTasks.artifactId} IS NOT NULL)::int`,
+      reusedTaskCount: sql<number>`count(${translationTasks.id}) FILTER (WHERE ${translationTasks.status} = 'reused_artifact')::int`,
+      artifactCount: sql<number>`(
+        SELECT count(*)::int
+        FROM ${translationArtifacts} a
+        WHERE a.created_by_user_id = ${user.id}
+          OR (
+            a.created_by_user_id IS NULL
+            AND EXISTS (
+              SELECT 1 FROM ${translationTasks} t
+              WHERE t.artifact_id = a.id
+                AND t.status = 'completed'
+                AND t.user_id = ${user.id}
+            )
+          )
+      )`,
     })
     .from(user)
     .leftJoin(translationTasks, eq(translationTasks.userId, user.id))

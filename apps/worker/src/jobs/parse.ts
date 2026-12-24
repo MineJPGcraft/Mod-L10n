@@ -462,6 +462,7 @@ export async function runParseJob(
         langFormat,
         iconBytes: parsed.metadata?.iconBytes ?? null,
         tmpR2Key: task.tmpR2Key,
+        createdByUserId: task.userId,
         abortSignal: monitor.signal,
         result: {
           namespaces: builtin.namespaces,

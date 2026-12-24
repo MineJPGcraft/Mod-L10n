@@ -12,7 +12,9 @@ interface TaskRowActionsProps {
   title: string;
   isActive: boolean;
   canManage: boolean;
-  ownsGeneratedArtifact: boolean;
+  canWithdrawArtifact: boolean;
+  withdrawRemainingMinutes?: number | null;
+  withdrawBlockedReason?: string | null;
   mergeItem: PackMergeItem | null;
 }
 
@@ -21,7 +23,9 @@ export function TaskRowActions({
   title,
   isActive,
   canManage,
-  ownsGeneratedArtifact,
+  canWithdrawArtifact,
+  withdrawRemainingMinutes = null,
+  withdrawBlockedReason = null,
   mergeItem,
 }: TaskRowActionsProps) {
   const router = useRouter();
@@ -30,7 +34,8 @@ export function TaskRowActions({
 
   const [cancelling, setCancelling] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [deleteArtifact, setDeleteArtifact] = useState(true);
+  // Default unchecked: preserve public community artifacts unless user explicitly withdraws
+  const [deleteArtifact, setDeleteArtifact] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleCancel = async () => {
@@ -54,7 +59,7 @@ export function TaskRowActions({
     setDeleting(true);
     setError(null);
     try {
-      const qs = ownsGeneratedArtifact && deleteArtifact ? "?deleteArtifact=true" : "";
+      const qs = canWithdrawArtifact && deleteArtifact ? "?deleteArtifact=true" : "";
       const res = await fetch(`/api/tasks/${taskId}${qs}`, { method: "DELETE" });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
@@ -124,10 +129,10 @@ export function TaskRowActions({
             删除这条翻译记录？
           </h1>
           <p className="text-sm" style={{ color: "var(--text-muted)" }}>
-            将删除「{title}」的任务记录{isActive ? "并立即中止正在进行的翻译" : ""}。
+            将删除「{title}」的个人任务记录{isActive ? "并立即中止正在进行的翻译" : ""}。
           </p>
 
-          {ownsGeneratedArtifact && (
+          {canWithdrawArtifact ? (
             <label className="surface-elevated flex cursor-pointer items-start gap-2.5 rounded-xl p-3 text-sm">
               <input
                 type="checkbox"
@@ -136,13 +141,22 @@ export function TaskRowActions({
                 className="mt-0.5 h-4 w-4 shrink-0"
               />
               <span>
-                <span className="block font-medium">同时删除本次生成的公开汉化成品</span>
+                <span className="block font-medium">同时撤回并删除本次生成的汉化成品</span>
                 <span className="block text-xs" style={{ color: "var(--text-muted)" }}>
-                  将从资源广场移除该汉化包，他人将无法再下载。
+                  {withdrawRemainingMinutes !== null
+                    ? `撤回期剩余约 ${withdrawRemainingMinutes} 分钟（无人复用时可撤回）；勾选后将从资源广场移除。`
+                    : "勾选后将从资源广场移除该汉化包。"}
                 </span>
               </span>
             </label>
-          )}
+          ) : withdrawBlockedReason ? (
+            <p
+              className="surface-elevated rounded-xl px-3.5 py-2.5 text-xs leading-relaxed"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {withdrawBlockedReason}
+            </p>
+          ) : null}
 
           <div className="flex flex-wrap justify-end gap-2 pt-2">
             <button

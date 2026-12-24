@@ -93,6 +93,7 @@ CREATE INDEX IF NOT EXISTS "mod_versions_lower_mod_id_ver_only_idx" ON "mod_vers
 CREATE TABLE IF NOT EXISTS "translation_artifacts" (
   "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
   "mod_version_id" uuid NOT NULL REFERENCES "mod_versions"("id") ON DELETE CASCADE,
+  "created_by_user_id" text REFERENCES "user"("id") ON DELETE SET NULL,
   "target_lang" text DEFAULT 'zh_cn' NOT NULL,
   "lang_r2_key" text NOT NULL,
   "pack_r2_key" text,
@@ -106,8 +107,10 @@ CREATE TABLE IF NOT EXISTS "translation_artifacts" (
   "created_at" timestamptz DEFAULT now() NOT NULL,
   "updated_at" timestamptz DEFAULT now() NOT NULL
 );
+ALTER TABLE "translation_artifacts" ADD COLUMN IF NOT EXISTS "created_by_user_id" text REFERENCES "user"("id") ON DELETE SET NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS "translation_artifacts_version_lang_uidx" ON "translation_artifacts" ("mod_version_id", "target_lang");
 CREATE INDEX IF NOT EXISTS "translation_artifacts_public_created_idx" ON "translation_artifacts" ("is_public", "created_at");
+CREATE INDEX IF NOT EXISTS "translation_artifacts_created_by_idx" ON "translation_artifacts" ("created_by_user_id");
 
 -- Translation Tasks & Checkpoints
 CREATE TABLE IF NOT EXISTS "translation_tasks" (

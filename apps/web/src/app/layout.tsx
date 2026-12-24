@@ -140,11 +140,34 @@ export default async function RootLayout({
               </div>
 
               <div
-                className="flex flex-col items-start justify-between gap-2 border-t pt-4 text-xs sm:flex-row sm:items-center"
+                className="space-y-2 border-t pt-4 text-xs"
                 style={{ borderColor: "var(--border-subtle)" }}
               >
-                <p>Mod-L10n · 由 MCJPG 组织提供服务</p>
-                <p>社区非官方工具，与 Mojang AB 无关</p>
+                <div className="flex flex-col items-start justify-between gap-2 sm:flex-row sm:items-center">
+                  <p>Mod-L10n · 由 MCJPG 组织提供服务</p>
+                  <p>社区非官方工具，与 Mojang AB / Microsoft 无关</p>
+                </div>
+                <p className="leading-relaxed" style={{ color: "var(--text-muted)" }}>
+                  标准译名参考节选并改编自{" "}
+                  <a
+                    href="https://zh.minecraft.wiki/w/Minecraft_Wiki:%E8%AF%91%E5%90%8D%E6%A0%87%E5%87%86%E5%8C%96?variant=zh-cn"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline underline-offset-2 hover:text-[var(--brand)]"
+                  >
+                    中文 Minecraft Wiki《译名标准化》
+                  </a>
+                  （Minecraft Wiki 社区贡献者），依据{" "}
+                  <a
+                    href="https://creativecommons.org/licenses/by-nc-sa/3.0/deed.zh-hans"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline underline-offset-2 hover:text-[var(--brand)]"
+                  >
+                    CC BY-NC-SA 3.0
+                  </a>{" "}
+                  协议以非商业、相同方式共享发布。
+                </p>
               </div>
             </div>
           </footer>

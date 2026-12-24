@@ -262,6 +262,9 @@ versionRange="[1.20.1,1.21)"
     });
     const unpacked = unzipSync(zipBytes);
     expect(unpacked["pack.mcmeta"]).toBeDefined();
+    expect(unpacked["CREDITS.txt"]).toBeDefined();
+    expect(strFromU8(unpacked["CREDITS.txt"]!)).toContain("CC BY-NC-SA 3.0");
+    expect(strFromU8(unpacked["CREDITS.txt"]!)).toContain("zh.minecraft.wiki");
     expect(JSON.parse(strFromU8(unpacked["assets/skytech/lang/zh_cn.json"]!))).toEqual({
       "item.skytech.wrench": "扳手",
     });

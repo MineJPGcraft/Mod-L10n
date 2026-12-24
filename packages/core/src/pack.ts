@@ -19,6 +19,23 @@ interface ParsedSemver {
 /** Generous forward-compatible ceiling for pure language resource packs in MC 1.21.9+ / 26.x+ */
 const MODERN_MAX_PACK_FORMAT = 999;
 
+/** Standard attribution notice embedded inside generated resource packs (CC BY-NC-SA 3.0 compliance) */
+const PACK_CREDITS_TEXT = [
+  "Mod-L10n · MCJPG Minecraft 模组汉化资源包",
+  "服务提供：MCJPG 服务器交流组织 (https://mcjpg.org)",
+  "",
+  "标准译名署名与许可声明：",
+  "本资源包在翻译过程中参考的 Minecraft 简体中文标准译名词库，节选并改编自：",
+  "- 来源：中文 Minecraft Wiki《译名标准化》（Minecraft Wiki 社区贡献者）",
+  "- 链接：https://zh.minecraft.wiki/w/Minecraft_Wiki:%E8%AF%91%E5%90%8D%E6%A0%87%E5%87%86%E5%8C%96?variant=zh-cn",
+  "- 协议：知识共享 署名-非商业性使用-相同方式共享 3.0 (CC BY-NC-SA 3.0)",
+  "- 协议链接：https://creativecommons.org/licenses/by-nc-sa/3.0/deed.zh-hans",
+  "",
+  "本资源包仅供非商业性社区交流与游戏体验使用，二次分发请保留本署名声明并以相同方式共享。",
+  "本工具与 Mojang AB / Microsoft 无关。",
+  "",
+].join("\n");
+
 function parseMcSemver(mcVersion: string): ParsedSemver | null {
   const m = mcVersion.match(/(\d+)\.(\d+)(?:\.(\d+))?/);
   if (!m) return null;
@@ -441,6 +458,7 @@ export function buildResourcePackZip(input: BuildResourcePackInput): {
 
   const zipEntries: Zippable = {
     "pack.mcmeta": strToU8(mcmeta.packMcmetaJson),
+    "CREDITS.txt": strToU8(PACK_CREDITS_TEXT),
   };
 
   if (input.iconBytes && input.iconBytes.byteLength > 0) {
@@ -737,6 +755,7 @@ export function buildMergedResourcePackZip(input: BuildMergedResourcePackInput):
   const packMcmetaJson = `${JSON.stringify({ pack: packObj }, null, 2)}\n`;
   const zipEntries: Zippable = {
     "pack.mcmeta": strToU8(packMcmetaJson),
+    "CREDITS.txt": strToU8(PACK_CREDITS_TEXT),
   };
 
   let mergedEntryCount = 0;

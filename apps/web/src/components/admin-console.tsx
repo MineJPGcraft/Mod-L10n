@@ -1240,6 +1240,33 @@ export function AdminConsole() {
           aria-labelledby="admin-tab-glossary"
           className="tab-panel-animate space-y-6"
         >
+          <div
+            className="surface-elevated rounded-xl px-4 py-3 text-xs leading-relaxed"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            内置标准译名词库节选并改编自{" "}
+            <a
+              href="https://zh.minecraft.wiki/w/Minecraft_Wiki:%E8%AF%91%E5%90%8D%E6%A0%87%E5%87%86%E5%8C%96?variant=zh-cn"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-semibold underline underline-offset-2"
+              style={{ color: "var(--brand)" }}
+            >
+              中文 Minecraft Wiki《译名标准化》
+            </a>
+            （Minecraft Wiki 社区贡献者），采用{" "}
+            <a
+              href="https://creativecommons.org/licenses/by-nc-sa/3.0/deed.zh-hans"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-semibold underline underline-offset-2"
+              style={{ color: "var(--brand)" }}
+            >
+              CC BY-NC-SA 3.0
+            </a>{" "}
+            协议授权，请保持署名、非商业性使用与相同方式共享。
+          </div>
+
           <div className="grid gap-4 lg:grid-cols-2">
             <form onSubmit={handleAddGlossary} className="surface-card space-y-3 rounded-2xl p-5">
               <h2 className="flex items-center gap-1.5 text-base font-bold">

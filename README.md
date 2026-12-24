@@ -344,7 +344,10 @@ npm run dev:worker
 
 ---
 
-## 术语库许可与免责声明
+## 术语库许可、署名与免责声明
 
-- 本项目为非官方 Minecraft 社区工具，与 Mojang AB / Microsoft 无关。
-- 如果未来向 `glossary_terms` 批量导入社区开源译名库（如 **CFPAOrg/Minecraft-Mod-Language-Package**），请注意其简体中文语料采用 **CC BY-NC-SA 4.0** 协议：需保持非商业用途、做好署名并采用相同方式共享。
+- 本项目为非官方 Minecraft 社区工具，由 **MCJPG 服务器交流组织**（[mcjpg.org](https://mcjpg.org)）维护，与 Mojang AB / Microsoft 无关。
+- **中文 Minecraft Wiki 署名（CC BY-NC-SA 3.0）**：
+  - 本项目内置的 Minecraft 简体中文标准译名词库（`packages/db/src/seed.ts`）及 AI 翻译参考规范节选并改编自 **[中文 Minecraft Wiki《译名标准化》](https://zh.minecraft.wiki/w/Minecraft_Wiki:%E8%AF%91%E5%90%8D%E6%A0%87%E5%87%86%E5%8C%96?variant=zh-cn)**（作者：Minecraft Wiki 社区贡献者）。
+  - 相关译名词库与衍生内容依据 **[知识共享 署名-非商业性使用-相同方式共享 3.0（CC BY-NC-SA 3.0）](https://creativecommons.org/licenses/by-nc-sa/3.0/deed.zh-hans)** 协议发布：请遵守署名、非商业性使用及相同方式共享要求。生成的每个 `.zip` 资源包内亦自动附带 `CREDITS.txt` 署名说明。
+- 如果未来向 `glossary_terms` 批量导入其他社区开源译名库（如 **CFPAOrg/Minecraft-Mod-Language-Package**），请同步遵守其 **CC BY-NC-SA 4.0** 协议要求（署名、非商业用途、相同方式共享）。

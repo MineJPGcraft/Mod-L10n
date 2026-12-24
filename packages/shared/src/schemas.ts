@@ -104,6 +104,41 @@ export const plazaItemSchema = z.object({
 });
 export type PlazaItem = z.infer<typeof plazaItemSchema>;
 
+export const plazaModGroupSchema = z.object({
+  groupKey: z.string(),
+  displayName: z.string(),
+  modIds: z.array(z.string()),
+  description: z.string().nullable(),
+  loaders: z.array(z.enum(MOD_LOADERS)),
+  mcVersions: z.array(z.string()),
+  versionCount: z.number().int().positive(),
+  latestModVersion: z.string(),
+  latestArtifactId: z.string(),
+  maxEntryCount: z.number().int().nonnegative(),
+  totalDownloads: z.number().int().nonnegative(),
+  latestCreatedAt: z.string(),
+});
+export type PlazaModGroup = z.infer<typeof plazaModGroupSchema>;
+
+export const modVersionArtifactSchema = z.object({
+  artifactId: z.string(),
+  modId: z.string(),
+  displayName: z.string(),
+  loader: z.enum(MOD_LOADERS),
+  modVersion: z.string(),
+  mcVersion: z.string(),
+  mcVersionRaw: z.string().nullable(),
+  langFormat: z.enum(["json", "lang"]),
+  targetLang: z.string(),
+  entryCount: z.number().int().nonnegative(),
+  qualityStatus: z.enum(QUALITY_STATUSES),
+  qualityWarnings: z.array(z.string()),
+  isBuiltinExtracted: z.boolean(),
+  downloadCount: z.number().int().nonnegative(),
+  createdAt: z.string(),
+});
+export type ModVersionArtifact = z.infer<typeof modVersionArtifactSchema>;
+
 export const parseJobPayloadSchema = z.object({
   taskId: z.string().uuid(),
 });

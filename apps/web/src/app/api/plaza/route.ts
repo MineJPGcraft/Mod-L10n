@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { plazaQuerySchema } from "@mod-l10n/shared";
-import { queryPlazaArtifacts } from "@/lib/data";
+import { queryPlazaArtifacts, queryPlazaModGroups } from "@/lib/data";
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -16,6 +16,11 @@ export async function GET(request: Request) {
     return NextResponse.json({ message: "查询参数不合法" }, { status: 400 });
   }
 
-  const data = await queryPlazaArtifacts(parsed.data);
-  return NextResponse.json(data);
+  const groupBy = searchParams.get("groupBy") === "artifact" ? "artifact" : "mod";
+  const data =
+    groupBy === "artifact"
+      ? await queryPlazaArtifacts(parsed.data)
+      : await queryPlazaModGroups(parsed.data);
+
+  return NextResponse.json({ groupBy, ...data });
 }

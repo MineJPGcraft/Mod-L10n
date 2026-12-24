@@ -1,4 +1,4 @@
-import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { buildResourcePackZip, type LangFormat } from "@mod-l10n/core";
 import {
   getDb,
@@ -7,16 +7,35 @@ import {
   translationArtifacts,
   translationTasks,
 } from "@mod-l10n/db";
-import type {
-  ModLoader,
-  PlazaItem,
-  PlazaQuery,
-  QualityStatus,
-  TaskMode,
-  TaskSnapshot,
-  TaskStatus,
+import {
+  compareMcVersionsDesc,
+  normalizeModGroupKey,
+  sortLoaders,
+  type ModLoader,
+  type ModVersionArtifact,
+  type PlazaItem,
+  type PlazaModGroup,
+  type PlazaQuery,
+  type QualityStatus,
+  type TaskMode,
+  type TaskSnapshot,
+  type TaskStatus,
 } from "@mod-l10n/shared";
 import { buildArtifactPackKey, getR2Storage } from "@mod-l10n/storage";
+
+const modGroupKeySql = sql<string>`lower(btrim(regexp_replace(${modVersions.displayName}, '\\s+', ' ', 'g')))`;
+
+export interface ModGroupDetail {
+  groupKey: string;
+  displayName: string;
+  modIds: string[];
+  description: string | null;
+  loaders: ModLoader[];
+  mcVersions: string[];
+  totalDownloads: number;
+  maxEntryCount: number;
+  versions: ModVersionArtifact[];
+}
 
 export interface StoredLangBundle {
   version: 1;
@@ -121,7 +140,242 @@ export async function queryPlazaArtifacts(query: PlazaQuery): Promise<{
   }
 }
 
+export async function queryPlazaModGroups(query: PlazaQuery): Promise<{
+  items: PlazaModGroup[];
+  total: number;
+  page: number;
+  pageSize: number;
+  dbUnavailable?: boolean;
+}> {
+  try {
+    const db = getDb();
+    const conditions = [eq(translationArtifacts.isPublic, true)];
+
+    if (query.loader && query.loader !== "all") {
+      conditions.push(eq(modVersions.loader, query.loader));
+    }
+    if (query.mcVersion) {
+      conditions.push(ilike(modVersions.mcVersion, `%${query.mcVersion}%`));
+    }
+    if (query.q) {
+      const pattern = `%${query.q}%`;
+      conditions.push(
+        or(
+          ilike(modVersions.displayName, pattern),
+          ilike(modVersions.modId, pattern),
+          ilike(mods.description, pattern),
+        )!,
+      );
+    }
+
+    const whereClause = and(...conditions);
+
+    const [countRow] = await db
+      .select({
+        count: sql<number>`count(distinct ${modGroupKeySql})::int`,
+      })
+      .from(translationArtifacts)
+      .innerJoin(modVersions, eq(translationArtifacts.modVersionId, modVersions.id))
+      .innerJoin(mods, eq(modVersions.modRecordId, mods.id))
+      .where(whereClause);
+
+    const total = countRow?.count ?? 0;
+    if (total === 0) {
+      return { items: [], total: 0, page: query.page, pageSize: query.pageSize };
+    }
+
+    const pagedGroupRows = await db
+      .select({
+        groupKey: modGroupKeySql,
+        latestCreatedAt: sql<Date>`max(${translationArtifacts.createdAt})`,
+      })
+      .from(translationArtifacts)
+      .innerJoin(modVersions, eq(translationArtifacts.modVersionId, modVersions.id))
+      .innerJoin(mods, eq(modVersions.modRecordId, mods.id))
+      .where(whereClause)
+      .groupBy(modGroupKeySql)
+      .orderBy(desc(sql`max(${translationArtifacts.createdAt})`), modGroupKeySql)
+      .limit(query.pageSize)
+      .offset((query.page - 1) * query.pageSize);
+
+    const groupKeys = pagedGroupRows.map((r) => r.groupKey);
+    if (groupKeys.length === 0) {
+      return { items: [], total, page: query.page, pageSize: query.pageSize };
+    }
+
+    const detailRows = await db
+      .select({
+        groupKey: modGroupKeySql,
+        artifactId: translationArtifacts.id,
+        modId: modVersions.modId,
+        displayName: modVersions.displayName,
+        description: mods.description,
+        loader: modVersions.loader,
+        modVersion: modVersions.modVersion,
+        mcVersion: modVersions.mcVersion,
+        entryCount: translationArtifacts.entryCount,
+        downloadCount: translationArtifacts.downloadCount,
+        createdAt: translationArtifacts.createdAt,
+      })
+      .from(translationArtifacts)
+      .innerJoin(modVersions, eq(translationArtifacts.modVersionId, modVersions.id))
+      .innerJoin(mods, eq(modVersions.modRecordId, mods.id))
+      .where(and(whereClause, inArray(modGroupKeySql, groupKeys)))
+      .orderBy(desc(translationArtifacts.createdAt));
+
+    const grouped = new Map<string, typeof detailRows>();
+    for (const row of detailRows) {
+      const list = grouped.get(row.groupKey);
+      if (list) {
+        list.push(row);
+      } else {
+        grouped.set(row.groupKey, [row]);
+      }
+    }
+
+    const items: PlazaModGroup[] = [];
+    for (const key of groupKeys) {
+      const rows = grouped.get(key);
+      if (!rows || rows.length === 0) continue;
+
+      const latest = rows[0]!;
+      const description =
+        rows.find((r) => r.description && r.description.trim().length > 0)?.description ?? null;
+      const modIds = [...new Set(rows.map((r) => r.modId))];
+      const loaders = sortLoaders(rows.map((r) => r.loader as ModLoader));
+      const mcVersions = [...new Set(rows.map((r) => r.mcVersion))].sort(compareMcVersionsDesc);
+      const maxEntryCount = rows.reduce((max, r) => Math.max(max, r.entryCount), 0);
+      const totalDownloads = rows.reduce((sum, r) => sum + r.downloadCount, 0);
+
+      items.push({
+        groupKey: key,
+        displayName: latest.displayName.trim(),
+        modIds,
+        description,
+        loaders,
+        mcVersions,
+        versionCount: rows.length,
+        latestModVersion: latest.modVersion,
+        latestArtifactId: latest.artifactId,
+        maxEntryCount,
+        totalDownloads,
+        latestCreatedAt: latest.createdAt.toISOString(),
+      });
+    }
+
+    return {
+      items,
+      total,
+      page: query.page,
+      pageSize: query.pageSize,
+    };
+  } catch {
+    return {
+      items: [],
+      total: 0,
+      page: query.page,
+      pageSize: query.pageSize,
+      dbUnavailable: true,
+    };
+  }
+}
+
+export async function getModGroupDetail(rawGroupKey: string): Promise<ModGroupDetail | null> {
+  const normalizedKey = normalizeModGroupKey(rawGroupKey);
+  if (!normalizedKey) return null;
+
+  const db = getDb();
+
+  const fetchByGroupKey = async (key: string) =>
+    db
+      .select({
+        artifact: translationArtifacts,
+        version: modVersions,
+        mod: mods,
+      })
+      .from(translationArtifacts)
+      .innerJoin(modVersions, eq(translationArtifacts.modVersionId, modVersions.id))
+      .innerJoin(mods, eq(modVersions.modRecordId, mods.id))
+      .where(and(eq(translationArtifacts.isPublic, true), eq(modGroupKeySql, key)))
+      .orderBy(desc(translationArtifacts.createdAt));
+
+  let resolvedGroupKey = normalizedKey;
+  let rows = await fetchByGroupKey(normalizedKey);
+
+  // Fallback: allow linking by modId (e.g. /mods/sodium) if display name differs
+  if (rows.length === 0) {
+    const [byModId] = await db
+      .select({ groupKey: modGroupKeySql })
+      .from(translationArtifacts)
+      .innerJoin(modVersions, eq(translationArtifacts.modVersionId, modVersions.id))
+      .where(
+        and(
+          eq(translationArtifacts.isPublic, true),
+          eq(sql`lower(${modVersions.modId})`, normalizedKey),
+        ),
+      )
+      .orderBy(desc(translationArtifacts.createdAt))
+      .limit(1);
+
+    if (byModId?.groupKey) {
+      resolvedGroupKey = byModId.groupKey;
+      rows = await fetchByGroupKey(resolvedGroupKey);
+    }
+  }
+
+  if (rows.length === 0) return null;
+
+  const latest = rows[0]!;
+  const description =
+    rows.find((r) => r.mod.description && r.mod.description.trim().length > 0)?.mod.description ??
+    null;
+
+  const versions: ModVersionArtifact[] = rows
+    .map((r) => {
+      const meta = r.version.metaJson as {
+        mcVersionRaw?: string | null;
+        builtinTranslation?: { extracted?: boolean };
+      } | null;
+
+      return {
+        artifactId: r.artifact.id,
+        modId: r.version.modId,
+        displayName: r.version.displayName.trim(),
+        loader: r.version.loader as ModLoader,
+        modVersion: r.version.modVersion,
+        mcVersion: r.version.mcVersion,
+        mcVersionRaw: meta?.mcVersionRaw ?? null,
+        langFormat: (r.version.langFormat === "lang" ? "lang" : "json") as "lang" | "json",
+        targetLang: r.artifact.targetLang,
+        entryCount: r.artifact.entryCount,
+        qualityStatus: r.artifact.qualityStatus as QualityStatus,
+        qualityWarnings: r.artifact.qualityWarnings,
+        isBuiltinExtracted: Boolean(meta?.builtinTranslation?.extracted),
+        downloadCount: r.artifact.downloadCount,
+        createdAt: r.artifact.createdAt.toISOString(),
+      };
+    })
+    .sort((a, b) => {
+      const mcCmp = compareMcVersionsDesc(a.mcVersion, b.mcVersion);
+      if (mcCmp !== 0) return mcCmp;
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+
+  return {
+    groupKey: resolvedGroupKey,
+    displayName: latest.version.displayName.trim(),
+    modIds: [...new Set(versions.map((v) => v.modId))],
+    description,
+    loaders: sortLoaders(versions.map((v) => v.loader)),
+    mcVersions: [...new Set(versions.map((v) => v.mcVersion))].sort(compareMcVersionsDesc),
+    totalDownloads: versions.reduce((sum, v) => sum + v.downloadCount, 0),
+    maxEntryCount: versions.reduce((max, v) => Math.max(max, v.entryCount), 0),
+    versions,
+  };
+}
+
 export async function getPlazaStats(): Promise<{
+  totalMods: number;
   totalArtifacts: number;
   totalEntries: number;
   totalDownloads: number;
@@ -130,19 +384,22 @@ export async function getPlazaStats(): Promise<{
     const db = getDb();
     const [row] = await db
       .select({
+        totalMods: sql<number>`count(distinct ${modGroupKeySql})::int`,
         totalArtifacts: sql<number>`count(*)::int`,
         totalEntries: sql<number>`coalesce(sum(${translationArtifacts.entryCount}), 0)::int`,
         totalDownloads: sql<number>`coalesce(sum(${translationArtifacts.downloadCount}), 0)::int`,
       })
       .from(translationArtifacts)
+      .innerJoin(modVersions, eq(translationArtifacts.modVersionId, modVersions.id))
       .where(eq(translationArtifacts.isPublic, true));
     return {
+      totalMods: row?.totalMods ?? 0,
       totalArtifacts: row?.totalArtifacts ?? 0,
       totalEntries: row?.totalEntries ?? 0,
       totalDownloads: row?.totalDownloads ?? 0,
     };
   } catch {
-    return { totalArtifacts: 0, totalEntries: 0, totalDownloads: 0 };
+    return { totalMods: 0, totalArtifacts: 0, totalEntries: 0, totalDownloads: 0 };
   }
 }
 

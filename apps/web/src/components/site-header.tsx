@@ -46,7 +46,9 @@ export function SiteHeader({ user, casdoorEnabled }: SiteHeaderProps) {
       : [...BASE_NAV_ITEMS];
 
   const isCurrent = (href: string) =>
-    href === "/" ? pathname === "/" : pathname.startsWith(href);
+    href === "/"
+      ? pathname === "/" || pathname.startsWith("/mods/") || pathname.startsWith("/artifacts/")
+      : pathname.startsWith(href);
 
   // Fallback for scroll-down header auto-hide where scroll-state container queries aren't supported
   useEffect(() => {

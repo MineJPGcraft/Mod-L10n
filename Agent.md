@@ -47,7 +47,7 @@
 | 模块 | 关键文件 | 核心职责 |
 | --- | --- | --- |
 | `@mod-l10n/shared` | `packages/shared/src/{enums,schemas,env}.ts` | 枚举（`MOD_LOADERS`, `TASK_STATUSES` 含 `cancelled`, `TASK_MODES` 含 `builtin_extract`, `QUEUE_NAMES`, `ERROR_CODES`, `NON_RETRYABLE_ERROR_CODES`）、API 与队列 Zod 契约、惰性解析 `getEnv()`（含 `USER_DAILY_ENTRY_LIMIT`） |
-| `@mod-l10n/shared` | `packages/shared/src/{quota,merge-compat}.ts` | UTC+8 每日重置窗口计算 `getStartOfDayUtc8()` / `getNextResetAtUtc8()`、`UserQuotaSummary`；浏览器安全的多模组合并兼容性分析 `analyzeClientMergeCompatibility()` |
+| `@mod-l10n/shared` | `packages/shared/src/{quota,merge-compat,mod-group}.ts` | UTC+8 每日重置窗口计算 `getStartOfDayUtc8()` / `getNextResetAtUtc8()`、`UserQuotaSummary`；浏览器安全的多模组合并兼容性分析 `analyzeClientMergeCompatibility()`；模组名聚合键与路由编解码 `normalizeModGroupKey()` / `buildModGroupHref()` / `decodeModGroupSlug()` |
 | `@mod-l10n/core` | `packages/core/src/archive.ts` | `safeSelectiveUnzip`、`assertSafeEntryPath`、`ArchiveSecurityError` |
 | `@mod-l10n/core` | `packages/core/src/metadata.ts` | `parseModArchive`（多加载器元数据与 `MANIFEST.MF`：`parseJarManifestHeaders` 自动解析 Forge/NeoForge `${file.jarVersion}` / `@VERSION@` 到 `Implementation-Version`，并提供 `isReliableModVersion` 防止占位符版本误触发层 2 去重）、`classifyModArchive`（非模组 6 类精准拦截）、`evaluateExistingTargetTranslation`（有效内置中文检测）、自动判定 `needsAgentFallback`（覆盖 Fabric `META-INF/jars/` 与 Forge/NeoForge `META-INF/jarjar/`） |
 | `@mod-l10n/core` | `packages/core/src/prompt-guard.ts` | `sanitizeUserTranslationNotes`（防提示词注入校验与清洗）、`formatUserNotesDataBlock` |
@@ -63,7 +63,7 @@
 | `@mod-l10n/translator` | `packages/translator/src/agent-fallback.ts` | `runAgentFallbackPipeline`（隔离目录、敏感环境变量清洗、外部沙箱命令钩子 + 内置只读探索 Agent + 嵌套 JAR 展开 + `AbortSignal` 中止） |
 | `@mod-l10n/worker` | `apps/worker/src/index.ts` & `jobs/*.ts` | 4 条 `pg-boss` 队列调度、`cancellation.ts` 实时取消监控、`parse.ts`（非模组拦截 / 内置中文直提 / 每日词条限额校验）、`parse-worker-thread.ts`（>4MB 卸载 SHA-256）、`finalize-artifact.ts` 公共落库、优雅停机 |
 | `@mod-l10n/web` | `apps/web/src/proxy.ts` & `src/lib/*` | Next.js 16 Proxy 安全头/防缓存/SSE 透传、Better Auth Casdoor OIDC（含每次登录自动同步姓名/邮箱/头像）、管理员守卫 `requireAdmin()` / `getCurrentUserWithRole()`、`quota.ts` 三维度配额统计、`datetime.ts` 东八区格式化、`ensureArtifactPackDownloadUrl` |
-| `@mod-l10n/web` | `apps/web/src/app/**` & `src/components/*` | 资源广场 SSR（分页）、上传工作台（自定义翻译说明 + `QuotaPanel` 三合一额度提示）、任务列表与详情（实时取消、删除任务/成品、内置中文提示）、全局多模组合并托盘（`PackBuilderContext`/`PackBuilderTray` + 防唐兼容提示）、`/admin` 管理控制台（成品/任务/用户双向联动详情弹窗与筛选）及 MCJPG 社区品牌文案与 `/logo.png` |
+| `@mod-l10n/web` | `apps/web/src/app/**` & `src/components/*` | 资源广场 SSR（按模组名聚合分页 + `/mods/[...slug]` 多版本/加载器筛选下载页 + `/artifacts/[id]` 单版本词条预览）、上传工作台（自定义翻译说明 + `QuotaPanel` 三合一额度提示）、任务列表与详情（实时取消、删除任务/成品、内置中文提示）、全局多模组合并托盘（`PackBuilderContext`/`PackBuilderTray` + 防唐兼容提示）、`/admin` 管理控制台（成品/任务/用户双向联动详情弹窗与筛选）及 MCJPG 社区品牌文案与 `/logo.png` |
 
 ---
 

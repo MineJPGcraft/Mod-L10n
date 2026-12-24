@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronDown, Download, Package } from "lucide-react";
-import { LOADER_LABELS, type ModLoader } from "@mod-l10n/shared";
+import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronDown, Download, Layers, Package } from "lucide-react";
+import { buildModGroupHref, LOADER_LABELS, type ModLoader } from "@mod-l10n/shared";
 import { ArtifactPreviewTable } from "@/components/artifact-preview-table";
 import { PackSelectButton } from "@/components/pack-select-button";
 import { getArtifactDetail } from "@/lib/data";
@@ -42,16 +42,28 @@ export default async function ArtifactDetailPage({
     ? detail.artifact.qualityWarnings.filter((w) => !w.includes("已内置有效的简体中文翻译"))
     : detail.artifact.qualityWarnings;
 
+  const modGroupHref = buildModGroupHref(detail.version.displayName);
+
   return (
     <div className="space-y-6 sm:space-y-8">
-      <Link
-        href="/"
-        className="inline-flex min-h-10 items-center gap-1.5 text-sm font-medium no-underline hover:underline"
-        style={{ color: "var(--text-muted)" }}
-      >
-        <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-        <span>返回资源广场</span>
-      </Link>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Link
+          href={modGroupHref}
+          className="inline-flex min-h-10 items-center gap-1.5 text-sm font-medium no-underline hover:underline"
+          style={{ color: "var(--text-muted)" }}
+        >
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          <span>查看 {detail.version.displayName} 全部版本</span>
+        </Link>
+        <Link
+          href="/"
+          className="inline-flex min-h-10 items-center gap-1.5 text-xs font-medium no-underline hover:underline"
+          style={{ color: "var(--text-muted)" }}
+        >
+          <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>返回资源广场</span>
+        </Link>
+      </div>
 
       <section className="surface-card rounded-2xl p-5 sm:p-8">
         <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
@@ -117,6 +129,7 @@ export default async function ArtifactDetailPage({
                   mcVersion: detail.version.mcVersion,
                   loader,
                   targetLang: detail.artifact.targetLang,
+                  langFormat: detail.version.langFormat === "lang" ? "lang" : "json",
                 }}
               />
               <a

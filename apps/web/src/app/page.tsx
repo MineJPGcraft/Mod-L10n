@@ -1,9 +1,20 @@
 import Link from "next/link";
-import { Download, ExternalLink, Eye, Package, RotateCcw, Search, Upload } from "lucide-react";
-import { LOADER_LABELS, MOD_LOADERS, plazaQuerySchema } from "@mod-l10n/shared";
-import { PackSelectButton } from "@/components/pack-select-button";
+import {
+  ChevronRight,
+  ExternalLink,
+  Package,
+  RotateCcw,
+  Search,
+  Upload,
+} from "lucide-react";
+import {
+  buildModGroupHref,
+  LOADER_LABELS,
+  MOD_LOADERS,
+  plazaQuerySchema,
+} from "@mod-l10n/shared";
 import { Pagination } from "@/components/pagination";
-import { getPlazaStats, queryPlazaArtifacts } from "@/lib/data";
+import { getPlazaStats, queryPlazaModGroups } from "@/lib/data";
 
 export const dynamic = "force-dynamic";
 
@@ -22,7 +33,7 @@ export default async function PlazaHomePage({
   });
 
   const [plaza, stats] = await Promise.all([
-    queryPlazaArtifacts(parsedQuery),
+    queryPlazaModGroups(parsedQuery),
     getPlazaStats(),
   ]);
 
@@ -61,10 +72,13 @@ export default async function PlazaHomePage({
             </a>
             <h1 className="hero-title">Minecraft 模组汉化资源广场</h1>
             <p className="text-sm sm:text-base" style={{ color: "var(--text-muted)" }}>
-              搜索并下载模组简体中文资源包，或上传本地{" "}
+              按模组浏览不同游戏版本与加载器的简体中文资源包，或上传本地{" "}
               <code
                 className="rounded px-1.5 py-0.5 font-mono text-xs sm:text-sm"
-                style={{ backgroundColor: "var(--surface-elevated)", color: "var(--text-primary)" }}
+                style={{
+                  backgroundColor: "var(--surface-elevated)",
+                  color: "var(--text-primary)",
+                }}
               >
                 .jar
               </code>{" "}
@@ -81,12 +95,20 @@ export default async function PlazaHomePage({
         </div>
 
         <dl
-          className="mt-6 grid grid-cols-3 gap-3 border-t pt-5 sm:gap-6"
+          className="mt-6 grid grid-cols-2 gap-4 border-t pt-5 sm:grid-cols-4 sm:gap-6"
           style={{ borderColor: "var(--border-subtle)" }}
         >
           <div>
             <dt className="text-xs" style={{ color: "var(--text-muted)" }}>
-              汉化资源包
+              收录模组
+            </dt>
+            <dd className="mt-0.5 text-lg font-bold tabular-nums sm:text-2xl">
+              {stats.totalMods.toLocaleString()}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs" style={{ color: "var(--text-muted)" }}>
+              汉化版本
             </dt>
             <dd className="mt-0.5 text-lg font-bold tabular-nums sm:text-2xl">
               {stats.totalArtifacts.toLocaleString()}
@@ -225,7 +247,7 @@ export default async function PlazaHomePage({
         </div>
       )}
 
-      {/* Results Grid */}
+      {/* Results Grid (Grouped by Mod Name) */}
       {plaza.items.length === 0 ? (
         <section className="surface-card flex flex-col items-center justify-center rounded-2xl px-6 py-16 text-center">
           <Package
@@ -234,7 +256,7 @@ export default async function PlazaHomePage({
             aria-hidden="true"
           />
           <h2 className="text-lg font-bold">
-            {hasFilters ? "没有找到匹配的汉化包" : "还没有收录汉化资源包"}
+            {hasFilters ? "没有找到匹配的模组" : "还没有收录汉化资源包"}
           </h2>
           <p className="mt-1.5 max-w-md text-sm" style={{ color: "var(--text-muted)" }}>
             {hasFilters
@@ -256,93 +278,110 @@ export default async function PlazaHomePage({
       ) : (
         <>
           <ul className="plaza-grid" role="list">
-            {plaza.items.map((item) => (
-              <li key={item.artifactId} className="plaza-card">
-                <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                  <span
-                    className="rounded-md px-2 py-0.5 font-semibold"
-                    style={{
-                      backgroundColor: "color-mix(in oklab, var(--brand) 12%, transparent)",
-                      color: "var(--brand)",
-                    }}
-                  >
-                    {LOADER_LABELS[item.loader]}
-                  </span>
-                  <span
-                    className="rounded-md px-2 py-0.5 font-medium"
-                    style={{
-                      backgroundColor: "var(--surface-elevated)",
-                      color: "var(--text-secondary)",
-                    }}
-                  >
-                    MC {item.mcVersion}
-                  </span>
-                  <span className="ms-auto tabular-nums" style={{ color: "var(--text-muted)" }}>
-                    {item.entryCount.toLocaleString()} 条
-                  </span>
-                </div>
+            {plaza.items.map((mod) => {
+              const modHref = buildModGroupHref(mod.groupKey, {
+                loader: parsedQuery.loader,
+                mcVersion: parsedQuery.mcVersion,
+              });
+              const visibleMcVersions = mod.mcVersions.slice(0, 4);
+              const extraMcCount = mod.mcVersions.length - visibleMcVersions.length;
 
-                <div className="min-w-0 space-y-1.5">
-                  <h2 className="text-base font-bold leading-snug">
-                    <Link
-                      href={`/artifacts/${item.artifactId}`}
-                      className="no-underline hover:underline"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      {item.displayName}
-                    </Link>
-                  </h2>
-                  <p className="font-mono text-xs" style={{ color: "var(--text-muted)" }}>
-                    v{item.modVersion}
-                  </p>
-                  {item.description && (
-                    <p
-                      className="line-clamp-2 text-sm leading-relaxed"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      {item.description}
-                    </p>
-                  )}
-                </div>
+              return (
+                <li key={mod.groupKey}>
+                  <article className="plaza-card h-full">
+                    <header className="flex flex-wrap items-center gap-1.5 text-xs">
+                      {mod.loaders.map((loader) => (
+                        <span
+                          key={loader}
+                          className="rounded-md px-2 py-0.5 font-semibold"
+                          style={{
+                            backgroundColor:
+                              "color-mix(in oklab, var(--brand) 12%, transparent)",
+                            color: "var(--brand)",
+                          }}
+                        >
+                          {LOADER_LABELS[loader]}
+                        </span>
+                      ))}
+                      <span
+                        className="ms-auto rounded-md px-2 py-0.5 font-semibold tabular-nums"
+                        style={{
+                          backgroundColor: "var(--surface-elevated)",
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        {mod.versionCount} 个版本
+                      </span>
+                    </header>
 
-                <div
-                  className="flex flex-wrap items-center justify-between gap-2 border-t pt-3.5"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                >
-                  <span className="text-xs tabular-nums" style={{ color: "var(--text-muted)" }}>
-                    {item.downloadCount.toLocaleString()} 次下载
-                  </span>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <PackSelectButton
-                      compact
-                      item={{
-                        artifactId: item.artifactId,
-                        modId: item.modId,
-                        displayName: item.displayName,
-                        modVersion: item.modVersion,
-                        mcVersion: item.mcVersion,
-                        loader: item.loader,
-                        targetLang: item.targetLang,
-                      }}
-                    />
-                    <Link
-                      href={`/artifacts/${item.artifactId}`}
-                      className="btn-secondary min-h-9 px-2.5 py-1 text-xs"
+                    <div className="min-w-0 space-y-2">
+                      <h2 className="text-base font-bold leading-snug">
+                        <Link
+                          href={modHref}
+                          className="card-link no-underline"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          {mod.displayName}
+                        </Link>
+                      </h2>
+
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        {visibleMcVersions.map((mc) => (
+                          <span
+                            key={mc}
+                            className="rounded-md px-2 py-0.5 font-medium"
+                            style={{
+                              backgroundColor: "var(--surface-elevated)",
+                              color: "var(--text-secondary)",
+                            }}
+                          >
+                            MC {mc}
+                          </span>
+                        ))}
+                        {extraMcCount > 0 && (
+                          <span
+                            className="rounded-md px-1.5 py-0.5 font-medium tabular-nums"
+                            style={{
+                              backgroundColor: "var(--surface-elevated)",
+                              color: "var(--text-muted)",
+                            }}
+                          >
+                            +{extraMcCount}
+                          </span>
+                        )}
+                      </div>
+
+                      {mod.description && (
+                        <p
+                          className="line-clamp-2 text-sm leading-relaxed"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {mod.description}
+                        </p>
+                      )}
+                    </div>
+
+                    <footer
+                      className="flex items-center justify-between gap-2 border-t pt-3.5 text-xs"
+                      style={{ borderColor: "var(--border-subtle)" }}
                     >
-                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>预览</span>
-                    </Link>
-                    <a
-                      href={`/api/artifacts/${item.artifactId}/download`}
-                      className="btn-primary min-h-9 px-2.5 py-1 text-xs"
-                    >
-                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>下载</span>
-                    </a>
-                  </div>
-                </div>
-              </li>
-            ))}
+                      <span className="tabular-nums" style={{ color: "var(--text-muted)" }}>
+                        {mod.totalDownloads.toLocaleString()} 次下载 ·{" "}
+                        {mod.maxEntryCount.toLocaleString()} 条
+                      </span>
+                      <span
+                        className="plaza-card-cta inline-flex shrink-0 items-center gap-0.5 font-semibold"
+                        style={{ color: "var(--brand)" }}
+                        aria-hidden="true"
+                      >
+                        <span>选择版本下载</span>
+                        <ChevronRight className="h-3.5 w-3.5 transition-transform" />
+                      </span>
+                    </footer>
+                  </article>
+                </li>
+              );
+            })}
           </ul>
 
           <Pagination

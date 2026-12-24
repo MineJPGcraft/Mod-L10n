@@ -7,11 +7,13 @@ import {
   modVersions,
   translationArtifacts,
   translationTasks,
+  userDailyQuotaLedger,
 } from "@mod-l10n/db";
 import {
   ERROR_CODES,
   getEnv,
   getStartOfDayUtc8,
+  getUsageDateUtc8,
   NON_RETRYABLE_ERROR_CODES,
   parseJobPayloadSchema,
   QUEUE_NAMES,
@@ -210,25 +212,43 @@ export async function runParseJob(
       0,
     );
 
-    // Enforce per-user daily translated entry quota (based on actually translated entries) before dispatching to AI
+    // Enforce per-user daily translated entry quota (including cancelled/deleted tasks' translated entries)
     if (!hasValidBuiltin && task.userId) {
       const dayStart = getStartOfDayUtc8();
-      const [entryUsageRow] = await db
-        .select({
-          used: sql<number>`coalesce(sum(${translationTasks.progressDone}), 0)::int`,
-        })
-        .from(translationTasks)
-        .where(
-          and(
-            eq(translationTasks.userId, task.userId),
-            ne(translationTasks.id, taskId),
-            gte(translationTasks.createdAt, dayStart),
-            ne(translationTasks.mode, "builtin_extract"),
-            ne(translationTasks.status, "reused_artifact"),
+      const usageDate = getUsageDateUtc8();
+      const [[entryUsageRow], ledgerRow] = await Promise.all([
+        db
+          .select({
+            used: sql<number>`coalesce(sum(${translationTasks.progressDone}), 0)::int`,
+          })
+          .from(translationTasks)
+          .where(
+            and(
+              eq(translationTasks.userId, task.userId),
+              ne(translationTasks.id, taskId),
+              gte(translationTasks.createdAt, dayStart),
+              ne(translationTasks.mode, "builtin_extract"),
+              ne(translationTasks.status, "reused_artifact"),
+            ),
           ),
-        );
+        db
+          .select({
+            deletedTranslatedEntries: userDailyQuotaLedger.deletedTranslatedEntries,
+          })
+          .from(userDailyQuotaLedger)
+          .where(
+            and(
+              eq(userDailyQuotaLedger.userId, task.userId),
+              eq(userDailyQuotaLedger.usageDate, usageDate),
+            ),
+          )
+          .limit(1)
+          .then((rows) => rows[0] ?? null)
+          .catch(() => null),
+      ]);
 
-      const usedEntriesToday = entryUsageRow?.used ?? 0;
+      const usedEntriesToday =
+        (entryUsageRow?.used ?? 0) + (ledgerRow?.deletedTranslatedEntries ?? 0);
       const limit = env.USER_DAILY_ENTRY_LIMIT;
       const remaining = Math.max(0, limit - usedEntriesToday);
 

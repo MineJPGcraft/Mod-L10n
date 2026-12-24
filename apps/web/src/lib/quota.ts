@@ -1,27 +1,29 @@
 import { and, eq, gte, inArray, ne, sql } from "drizzle-orm";
-import { getDb, translationTasks } from "@mod-l10n/db";
+import { getDb, translationTasks, userDailyQuotaLedger } from "@mod-l10n/db";
 import {
   ACTIVE_TASK_STATUSES,
   buildQuotaBucket,
   getEnv,
   getNextResetAtUtc8,
   getStartOfDayUtc8,
+  getUsageDateUtc8,
   type UserQuotaSummary,
 } from "@mod-l10n/shared";
 
 /**
  * Computes a user's real-time usage across all three quotas:
  * - Concurrent active tasks
- * - Daily completed AI translation tasks (UTC+8 calendar day; excludes failed, cancelled, instant reuse & built-in extraction)
- * - Daily actually translated entries (UTC+8 calendar day; sums progressDone excluding instant reuse & built-in extraction)
+ * - Daily completed AI translation tasks (UTC+8 calendar day; excludes failed, cancelled, instant reuse & built-in extraction; preserves deleted completed tasks)
+ * - Daily actually translated entries (UTC+8 calendar day; sums progressDone across all AI tasks including cancelled/failed/deleted tasks)
  */
 export async function getUserQuotaUsage(userId: string): Promise<UserQuotaSummary> {
   const env = getEnv();
   const db = getDb();
   const dayStart = getStartOfDayUtc8();
+  const usageDate = getUsageDateUtc8();
   const resetAt = getNextResetAtUtc8();
 
-  const [[activeRow], [dailyTaskRow], [dailyEntryRow]] = await Promise.all([
+  const [[activeRow], [dailyTaskRow], [dailyEntryRow], ledgerRow] = await Promise.all([
     db
       .select({ count: sql<number>`count(*)::int` })
       .from(translationTasks)
@@ -55,12 +57,32 @@ export async function getUserQuotaUsage(userId: string): Promise<UserQuotaSummar
           ne(translationTasks.status, "reused_artifact"),
         ),
       ),
+    db
+      .select({
+        deletedCompletedTasks: userDailyQuotaLedger.deletedCompletedTasks,
+        deletedTranslatedEntries: userDailyQuotaLedger.deletedTranslatedEntries,
+      })
+      .from(userDailyQuotaLedger)
+      .where(
+        and(
+          eq(userDailyQuotaLedger.userId, userId),
+          eq(userDailyQuotaLedger.usageDate, usageDate),
+        ),
+      )
+      .limit(1)
+      .then((rows) => rows[0] ?? null)
+      .catch(() => null),
   ]);
+
+  const completedTasksToday =
+    (dailyTaskRow?.count ?? 0) + (ledgerRow?.deletedCompletedTasks ?? 0);
+  const translatedEntriesToday =
+    (dailyEntryRow?.used ?? 0) + (ledgerRow?.deletedTranslatedEntries ?? 0);
 
   return {
     concurrentTasks: buildQuotaBucket(activeRow?.count ?? 0, env.USER_MAX_CONCURRENT_TASKS),
-    dailyTasks: buildQuotaBucket(dailyTaskRow?.count ?? 0, env.USER_DAILY_TASK_LIMIT),
-    dailyEntries: buildQuotaBucket(dailyEntryRow?.used ?? 0, env.USER_DAILY_ENTRY_LIMIT),
+    dailyTasks: buildQuotaBucket(completedTasksToday, env.USER_DAILY_TASK_LIMIT),
+    dailyEntries: buildQuotaBucket(translatedEntriesToday, env.USER_DAILY_ENTRY_LIMIT),
     resetAt: resetAt.toISOString(),
   };
 }

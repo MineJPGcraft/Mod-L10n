@@ -315,6 +315,19 @@ export async function runFastTranslationPipeline(
       // Attempt 1 + up to 2 targeted retries ONLY for failed keys
       for (let attempt = 0; attempt < 3 && Object.keys(pendingSource).length > 0; attempt += 1) {
         if (options.abortSignal?.aborted) {
+          const partialCount = Object.keys(resolvedChunk).length;
+          if (partialCount > 0 && options.onChunkCompleted) {
+            await options
+              .onChunkCompleted({
+                namespace: ns,
+                chunkIndex: chunk.index,
+                translatedChunk: resolvedChunk,
+                entriesDone: entriesDone + partialCount,
+                entriesTotal,
+                usage: { ...usage },
+              })
+              .catch(() => {});
+          }
           throw new TaskCancelledError();
         }
         try {
@@ -341,6 +354,19 @@ export async function runFastTranslationPipeline(
             .join("\n");
         } catch (err) {
           if (options.abortSignal?.aborted || isTaskCancelledError(err)) {
+            const partialCount = Object.keys(resolvedChunk).length;
+            if (partialCount > 0 && options.onChunkCompleted) {
+              await options
+                .onChunkCompleted({
+                  namespace: ns,
+                  chunkIndex: chunk.index,
+                  translatedChunk: resolvedChunk,
+                  entriesDone: entriesDone + partialCount,
+                  entriesTotal,
+                  usage: { ...usage },
+                })
+                .catch(() => {});
+            }
             throw new TaskCancelledError();
           }
           retryFeedback = `输出解析失败（${err instanceof Error ? err.message : String(err)}），请确保只输出合法 JSON 对象。`;

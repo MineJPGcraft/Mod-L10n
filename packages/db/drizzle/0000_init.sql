@@ -149,6 +149,16 @@ CREATE TABLE IF NOT EXISTS "translation_checkpoints" (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "translation_checkpoints_task_ns_chunk_uidx" ON "translation_checkpoints" ("task_id", "namespace", "chunk_index");
 
+-- Daily Quota Anti-Abuse Ledger (preserves usage when users delete tasks)
+CREATE TABLE IF NOT EXISTS "user_daily_quota_ledger" (
+  "user_id" text NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
+  "usage_date" text NOT NULL,
+  "deleted_completed_tasks" integer DEFAULT 0 NOT NULL,
+  "deleted_translated_entries" integer DEFAULT 0 NOT NULL,
+  "updated_at" timestamptz DEFAULT now() NOT NULL,
+  PRIMARY KEY ("user_id", "usage_date")
+);
+
 -- Minecraft Standard Glossary
 CREATE TABLE IF NOT EXISTS "glossary_terms" (
   "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,

@@ -30,6 +30,17 @@ export function getNextResetAtUtc8(now: Date = new Date()): Date {
   return new Date(getStartOfDayUtc8(now).getTime() + DAY_MS);
 }
 
+/**
+ * Returns the calendar date string (YYYY-MM-DD) in UTC+8 (Asia/Shanghai).
+ */
+export function getUsageDateUtc8(now: Date = new Date()): string {
+  const shifted = new Date(now.getTime() + UTC8_OFFSET_MS);
+  const year = shifted.getUTCFullYear();
+  const month = String(shifted.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(shifted.getUTCDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 export function buildQuotaBucket(used: number, limit: number): QuotaBucket {
   const safeUsed = Math.max(0, Math.floor(used));
   const safeLimit = Math.max(1, Math.floor(limit));

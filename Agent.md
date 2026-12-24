@@ -109,8 +109,8 @@ awaiting_upload ──(POST /api/tasks/[id]/confirm)──► queued_parse
 | 限额项 | 环境变量（默认值） | 校验位置 | 计量口径 |
 | --- | --- | --- | --- |
 | **并发任务限额** | `USER_MAX_CONCURRENT_TASKS`（`3`） | `/api/tasks/prepare` | 当前用户处于 `ACTIVE_TASK_STATUSES` 的任务数 |
-| **每日任务限额** | `USER_DAILY_TASK_LIMIT`（`20`） | `/api/tasks/prepare` | 仅统计今日 UTC+8 `00:00` 起**实际完成**（`status = 'completed'`）且非内置直提（`mode <> 'builtin_extract'`）的 AI 翻译任务；提交新任务时额外校验「今日已完成 + 当前进行中 ≥ 每日上限」即拒绝新提交，若进行中任务失败或取消则自动释放名额 |
-| **每日词条限额** | `USER_DAILY_ENTRY_LIMIT`（`10000`） | `/api/tasks/prepare`（预检是否已耗尽） + `mod.parse`（解包获知实际词条数后二次校验） | 仅统计今日 UTC+8 `00:00` 起**实际已翻译的词条数**（`SUM(progress_done)`），排除 `reused_artifact` 与 `mode = 'builtin_extract'` |
+| **每日任务限额** | `USER_DAILY_TASK_LIMIT`（`20`） | `/api/tasks/prepare` | 仅统计今日 UTC+8 `00:00` 起**实际完成**（`status = 'completed'`）且非内置直提（`mode <> 'builtin_extract'`）的 AI 翻译任务（含已删除任务留存在 `user_daily_quota_ledger` 中的计数）；提交新任务时额外校验「今日已完成 + 当前进行中 ≥ 每日上限」即拒绝新提交，若进行中任务失败或取消则自动释放任务名额 |
+| **每日词条限额** | `USER_DAILY_ENTRY_LIMIT`（`10000`） | `/api/tasks/prepare`（预检是否已耗尽） + `mod.parse`（解包获知实际词条数后二次校验） | 统计今日 UTC+8 `00:00` 起所有**实际已由 AI 翻译的词条数**（`SUM(progress_done)` + `user_daily_quota_ledger.deleted_translated_entries`），排除 `reused_artifact` 与 `mode = 'builtin_extract'`；**中途取消或删除任务前已经翻译的词条（含取消瞬间刚完成的分片）仍会计入词条限额以防刷量** |
 
 三项限额通过 `GET /api/quota` 与 [quota-panel.tsx](file:///d:/Data/Repositories/Mod-L10n/apps/web/src/components/quota-panel.tsx) 在 `/upload` 和 `/tasks` 统一展示。
 

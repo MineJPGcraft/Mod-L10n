@@ -81,7 +81,7 @@ export function QuotaPanel({ quota }: { quota: UserQuotaSummary }) {
           }}
         >
           <Clock className="h-3 w-3" aria-hidden="true" />
-          <span>每日 00:00（UTC+8）重置</span>
+          <span>每日 00:00 重置</span>
         </span>
       </div>
 
@@ -185,7 +185,7 @@ export function QuotaPanel({ quota }: { quota: UserQuotaSummary }) {
       </div>
 
       <p className="mt-3 text-xs" style={{ color: "var(--text-muted)" }}>
-        仅实际完成的 AI 翻译任务与实际已翻译词条计入限额；进行中任务与已完成任务合计达到每日上限时暂停新提交（任务失败或取消后自动释放名额）。
+        仅完成的 AI 翻译任务计入每日任务限额
       </p>
     </section>
   );

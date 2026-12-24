@@ -1,4 +1,4 @@
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { parseModArchive } from "@mod-l10n/core";
 import { getDb, modVersions, translationTasks } from "@mod-l10n/db";
 import {
@@ -96,17 +96,20 @@ export async function runAgentFallbackJob(
         userNotes: task.userPrompt,
         abortSignal: monitor.signal,
         onProgress: async (done, total) => {
-          if (await monitor.checkNow()) {
-            throw new TaskCancelledError();
-          }
-          await db
+          // Persist actually translated entries even if user cancelled mid-flight
+          const [taskRow] = await db
             .update(translationTasks)
             .set({
-              progressDone: done,
-              progressTotal: total,
+              progressDone: sql`greatest(${translationTasks.progressDone}, ${done})`,
+              progressTotal: sql`greatest(${translationTasks.progressTotal}, ${total})`,
               updatedAt: new Date(),
             })
-            .where(and(eq(translationTasks.id, taskId), ne(translationTasks.status, "cancelled")));
+            .where(eq(translationTasks.id, taskId))
+            .returning({ status: translationTasks.status });
+
+          if (!taskRow || taskRow.status === "cancelled" || (await monitor.checkNow())) {
+            throw new TaskCancelledError();
+          }
         },
       }),
       new Promise<never>((_, reject) =>

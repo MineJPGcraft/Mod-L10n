@@ -1,7 +1,17 @@
 import { NextResponse } from "next/server";
-import { and, eq, ne } from "drizzle-orm";
-import { getDb, translationArtifacts, translationTasks } from "@mod-l10n/db";
-import { ACTIVE_TASK_STATUSES, ERROR_CODES, getEnv } from "@mod-l10n/shared";
+import { and, eq, ne, sql } from "drizzle-orm";
+import {
+  getDb,
+  translationArtifacts,
+  translationTasks,
+  userDailyQuotaLedger,
+} from "@mod-l10n/db";
+import {
+  ACTIVE_TASK_STATUSES,
+  ERROR_CODES,
+  getEnv,
+  getUsageDateUtc8,
+} from "@mod-l10n/shared";
 import { getR2Storage } from "@mod-l10n/storage";
 import { getCurrentUserWithRole } from "@/lib/admin";
 import { getTaskOwnershipInfo, getTaskSnapshot } from "@/lib/data";
@@ -74,6 +84,9 @@ export async function DELETE(
       id: translationTasks.id,
       userId: translationTasks.userId,
       status: translationTasks.status,
+      mode: translationTasks.mode,
+      progressDone: translationTasks.progressDone,
+      createdAt: translationTasks.createdAt,
       tmpR2Key: translationTasks.tmpR2Key,
       artifactId: translationTasks.artifactId,
     })
@@ -140,6 +153,40 @@ export async function DELETE(
 
   if (task.tmpR2Key) {
     await storage.deleteObject(task.tmpR2Key).catch(() => {});
+  }
+
+  // Preserve already-consumed daily quota (translated entries & completed task count) before deleting
+  // so users cannot bypass quotas by cancelling and deleting tasks.
+  if (
+    task.userId &&
+    task.mode !== "builtin_extract" &&
+    task.status !== "reused_artifact"
+  ) {
+    const entriesToPreserve = Math.max(0, task.progressDone);
+    const completedToPreserve = task.status === "completed" ? 1 : 0;
+    if (entriesToPreserve > 0 || completedToPreserve > 0) {
+      const usageDate = getUsageDateUtc8(task.createdAt);
+      await db
+        .insert(userDailyQuotaLedger)
+        .values({
+          userId: task.userId,
+          usageDate,
+          deletedCompletedTasks: completedToPreserve,
+          deletedTranslatedEntries: entriesToPreserve,
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: [userDailyQuotaLedger.userId, userDailyQuotaLedger.usageDate],
+          set: {
+            deletedCompletedTasks: sql`${userDailyQuotaLedger.deletedCompletedTasks} + ${completedToPreserve}`,
+            deletedTranslatedEntries: sql`${userDailyQuotaLedger.deletedTranslatedEntries} + ${entriesToPreserve}`,
+            updatedAt: new Date(),
+          },
+        })
+        .catch(() => {
+          // Gracefully degrade if db-init migration has not yet created user_daily_quota_ledger
+        });
+    }
   }
 
   await db.delete(translationTasks).where(eq(translationTasks.id, id));

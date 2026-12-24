@@ -6,6 +6,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -225,6 +226,21 @@ export const translationCheckpoints = pgTable(
       table.chunkIndex,
     ),
   ],
+);
+
+export const userDailyQuotaLedger = pgTable(
+  "user_daily_quota_ledger",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    /** Calendar date string YYYY-MM-DD in UTC+8 (Asia/Shanghai) */
+    usageDate: text("usage_date").notNull(),
+    deletedCompletedTasks: integer("deleted_completed_tasks").notNull().default(0),
+    deletedTranslatedEntries: integer("deleted_translated_entries").notNull().default(0),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.usageDate] })],
 );
 
 // ============================================================

@@ -1,4 +1,4 @@
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { parseModArchive } from "@mod-l10n/core";
 import {
   getDb,
@@ -116,9 +116,25 @@ export async function runFastTranslateJob(
       existingCheckpoints,
       rateLimiter,
       onChunkCompleted: async (progress) => {
-        if (await monitor.checkNow()) {
+        // Always record actually translated entries & token usage even if user just cancelled
+        // (prevents quota bypass by cancelling right as an LLM chunk completes).
+        const [taskRow] = await db
+          .update(translationTasks)
+          .set({
+            progressDone: sql`greatest(${translationTasks.progressDone}, ${progress.entriesDone})`,
+            progressTotal: sql`greatest(${translationTasks.progressTotal}, ${progress.entriesTotal})`,
+            tokenUsed: sql`greatest(${translationTasks.tokenUsed}, ${progress.usage.totalTokens})`,
+            promptTokens: sql`greatest(${translationTasks.promptTokens}, ${progress.usage.promptTokens})`,
+            completionTokens: sql`greatest(${translationTasks.completionTokens}, ${progress.usage.completionTokens})`,
+            updatedAt: new Date(),
+          })
+          .where(eq(translationTasks.id, taskId))
+          .returning({ status: translationTasks.status });
+
+        if (!taskRow || taskRow.status === "cancelled" || (await monitor.checkNow())) {
           throw new TaskCancelledError();
         }
+
         await db
           .insert(translationCheckpoints)
           .values({
@@ -135,23 +151,6 @@ export async function runFastTranslateJob(
             ],
             set: { translatedJson: progress.translatedChunk },
           });
-
-        const updated = await db
-          .update(translationTasks)
-          .set({
-            progressDone: progress.entriesDone,
-            progressTotal: progress.entriesTotal,
-            tokenUsed: progress.usage.totalTokens,
-            promptTokens: progress.usage.promptTokens,
-            completionTokens: progress.usage.completionTokens,
-            updatedAt: new Date(),
-          })
-          .where(and(eq(translationTasks.id, taskId), ne(translationTasks.status, "cancelled")))
-          .returning({ id: translationTasks.id });
-
-        if (updated.length === 0) {
-          throw new TaskCancelledError();
-        }
       },
     });
 

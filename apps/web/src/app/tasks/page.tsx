@@ -367,6 +367,7 @@ export default async function TasksPage({
                     canWithdrawArtifact={canWithdrawArtifact}
                     withdrawRemainingMinutes={withdrawRemainingMinutes}
                     withdrawBlockedReason={withdrawBlockedReason}
+                    withdrawAdminWarning={withdrawInfo?.adminWarning ?? null}
                     mergeItem={mergeItem}
                   />
                 </li>

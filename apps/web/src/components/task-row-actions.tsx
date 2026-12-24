@@ -15,6 +15,7 @@ interface TaskRowActionsProps {
   canWithdrawArtifact: boolean;
   withdrawRemainingMinutes?: number | null;
   withdrawBlockedReason?: string | null;
+  withdrawAdminWarning?: string | null;
   mergeItem: PackMergeItem | null;
 }
 
@@ -26,6 +27,7 @@ export function TaskRowActions({
   canWithdrawArtifact,
   withdrawRemainingMinutes = null,
   withdrawBlockedReason = null,
+  withdrawAdminWarning = null,
   mergeItem,
 }: TaskRowActionsProps) {
   const router = useRouter();
@@ -133,20 +135,39 @@ export function TaskRowActions({
           </p>
 
           {canWithdrawArtifact ? (
-            <label className="surface-elevated flex cursor-pointer items-start gap-2.5 rounded-xl p-3 text-sm">
+            <label
+              className="surface-elevated flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 text-sm"
+              style={
+                withdrawAdminWarning
+                  ? {
+                      borderColor: "var(--danger)",
+                      backgroundColor: "color-mix(in oklab, var(--danger) 7%, var(--surface-card))",
+                    }
+                  : undefined
+              }
+            >
               <input
                 type="checkbox"
                 checked={deleteArtifact}
                 onChange={(e) => setDeleteArtifact(e.target.checked)}
                 className="mt-0.5 h-4 w-4 shrink-0"
               />
-              <span>
+              <span className="space-y-1">
                 <span className="block font-medium">同时撤回并删除本次生成的汉化成品</span>
-                <span className="block text-xs" style={{ color: "var(--text-muted)" }}>
-                  {withdrawRemainingMinutes !== null
-                    ? `撤回期剩余约 ${withdrawRemainingMinutes} 分钟（无人复用时可撤回）；勾选后将从资源广场移除。`
-                    : "勾选后将从资源广场移除该汉化包。"}
-                </span>
+                {withdrawAdminWarning ? (
+                  <span
+                    className="block text-xs font-semibold leading-relaxed"
+                    style={{ color: "var(--danger)" }}
+                  >
+                    {withdrawAdminWarning}
+                  </span>
+                ) : (
+                  <span className="block text-xs" style={{ color: "var(--text-muted)" }}>
+                    {withdrawRemainingMinutes !== null
+                      ? `撤回期剩余约 ${withdrawRemainingMinutes} 分钟（无人复用时可撤回）；勾选后将从资源广场移除。`
+                      : "勾选后将从资源广场移除该汉化包。"}
+                  </span>
+                )}
               </span>
             </label>
           ) : withdrawBlockedReason ? (

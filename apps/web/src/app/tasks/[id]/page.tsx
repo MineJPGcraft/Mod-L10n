@@ -95,6 +95,7 @@ export default async function TaskDetailPage({
           canWithdraw: false,
           remainingMinutes: null,
           reason: "成品已归入社区公共库，仅可删除你的个人任务记录",
+          adminWarning: null,
         }))
       : null;
   const safeSnapshot =
@@ -120,6 +121,7 @@ export default async function TaskDetailPage({
             ? withdrawEligibility.reason
             : null
         }
+        withdrawAdminWarning={withdrawEligibility?.adminWarning ?? null}
       />
     </div>
   );

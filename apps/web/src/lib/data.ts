@@ -499,14 +499,30 @@ export interface ArtifactWithdrawEligibility {
   canWithdraw: boolean;
   remainingMinutes: number | null;
   reason: string | null;
+  /** True when an admin is deleting past the normal 30-min window or despite other-user reuse */
+  isAdminOverride?: boolean;
+  /** Red caution text displayed to admins when exercising override privilege */
+  adminWarning?: string | null;
 }
 
 const WITHDRAW_WINDOW_MS = ARTIFACT_WITHDRAW_WINDOW_MINUTES * 60 * 1000;
 
+function buildAdminOverrideWarning(flags: {
+  notOwner: boolean;
+  reusedByOthers: boolean;
+  expired: boolean;
+}): string {
+  const parts: string[] = [];
+  if (flags.notOwner) parts.push("非本人首次贡献");
+  if (flags.reusedByOthers) parts.push("已有其他玩家复用");
+  if (flags.expired) parts.push(`已超过普通用户 ${ARTIFACT_WITHDRAW_WINDOW_MINUTES} 分钟撤回期`);
+  return `管理员特权：该成品${parts.join("、")}，勾选删除将从资源广场移除，请谨慎操作。`;
+}
+
 /**
  * Evaluates whether a user is allowed to withdraw & delete a generated public artifact
  * when deleting their own task (Model A: short time window + no reuse by other users,
- * with no download-count restriction). Admins are always permitted.
+ * with no download-count restriction). Admins retain override capability with an explicit warning.
  */
 export async function evaluateArtifactWithdrawEligibility(params: {
   artifactId: string;
@@ -514,10 +530,6 @@ export async function evaluateArtifactWithdrawEligibility(params: {
   userId: string | null;
   isAdmin: boolean;
 }): Promise<ArtifactWithdrawEligibility> {
-  if (params.isAdmin) {
-    return { canWithdraw: true, remainingMinutes: null, reason: null };
-  }
-
   const db = getDb();
   const [artifact] = await db
     .select({
@@ -533,17 +545,12 @@ export async function evaluateArtifactWithdrawEligibility(params: {
     return { canWithdraw: false, remainingMinutes: null, reason: "对应成品已不存在" };
   }
 
-  // Verify original contributor ownership
+  let notOwner = false;
   if (artifact.createdByUserId) {
     if (!params.userId || artifact.createdByUserId !== params.userId) {
-      return {
-        canWithdraw: false,
-        remainingMinutes: null,
-        reason: "仅首次贡献该汉化包的用户可在撤回期内删除成品",
-      };
+      notOwner = true;
     }
   } else {
-    // Legacy artifact before created_by_user_id backfill: verify this task is its earliest completed task
     const [earliestCompleted] = await db
       .select({ id: translationTasks.id, userId: translationTasks.userId })
       .from(translationTasks)
@@ -561,15 +568,11 @@ export async function evaluateArtifactWithdrawEligibility(params: {
       earliestCompleted.id !== params.taskId ||
       (earliestCompleted.userId && earliestCompleted.userId !== params.userId)
     ) {
-      return {
-        canWithdraw: false,
-        remainingMinutes: null,
-        reason: "仅首次贡献该汉化包的用户可在撤回期内删除成品",
-      };
+      notOwner = true;
     }
   }
 
-  // Check if any OTHER user has reused or referenced this artifact
+  let reusedByOthers = false;
   if (params.userId) {
     const [otherUserTask] = await db
       .select({ id: translationTasks.id })
@@ -582,19 +585,37 @@ export async function evaluateArtifactWithdrawEligibility(params: {
         ),
       )
       .limit(1);
+    reusedByOthers = Boolean(otherUserTask);
+  }
 
-    if (otherUserTask) {
+  const elapsedMs = Date.now() - artifact.createdAt.getTime();
+  const expired = elapsedMs > WITHDRAW_WINDOW_MS;
+
+  if (notOwner || reusedByOthers || expired) {
+    if (params.isAdmin) {
+      return {
+        canWithdraw: true,
+        remainingMinutes: expired ? 0 : Math.max(1, Math.ceil((WITHDRAW_WINDOW_MS - elapsedMs) / (60 * 1000))),
+        reason: null,
+        isAdminOverride: true,
+        adminWarning: buildAdminOverrideWarning({ notOwner, reusedByOthers, expired }),
+      };
+    }
+
+    if (notOwner) {
+      return {
+        canWithdraw: false,
+        remainingMinutes: null,
+        reason: "仅首次贡献该汉化包的用户可在撤回期内删除成品",
+      };
+    }
+    if (reusedByOthers) {
       return {
         canWithdraw: false,
         remainingMinutes: null,
         reason: "已有其他玩家复用该汉化包，成品已归入社区公共库；仅可删除你的个人任务记录",
       };
     }
-  }
-
-  // Check short withdrawal time window (no download-count restriction)
-  const elapsedMs = Date.now() - artifact.createdAt.getTime();
-  if (elapsedMs > WITHDRAW_WINDOW_MS) {
     return {
       canWithdraw: false,
       remainingMinutes: 0,
@@ -610,6 +631,8 @@ export async function evaluateArtifactWithdrawEligibility(params: {
     canWithdraw: true,
     remainingMinutes,
     reason: null,
+    isAdminOverride: false,
+    adminWarning: null,
   };
 }
 
@@ -631,13 +654,6 @@ export async function getArtifactWithdrawEligibilityMap(params: {
   ];
 
   if (completedArtifactIds.length === 0) return result;
-
-  if (params.isAdmin) {
-    for (const id of completedArtifactIds) {
-      result.set(id, { canWithdraw: true, remainingMinutes: null, reason: null });
-    }
-    return result;
-  }
 
   const db = getDb();
   const [artifactRows, otherUserRows] = await Promise.all([
@@ -663,37 +679,53 @@ export async function getArtifactWithdrawEligibilityMap(params: {
       ),
   ]);
 
-  const reusedByOthers = new Set(
+  const reusedByOthersSet = new Set(
     otherUserRows.map((r) => r.artifactId).filter((x): x is string => Boolean(x)),
   );
   const now = Date.now();
 
   for (const art of artifactRows) {
-    if (art.createdByUserId && art.createdByUserId !== params.userId) {
-      result.set(art.id, {
-        canWithdraw: false,
-        remainingMinutes: null,
-        reason: "该成品由其他用户首次贡献，仅可删除你的个人任务记录",
-      });
-      continue;
-    }
-    if (reusedByOthers.has(art.id)) {
-      result.set(art.id, {
-        canWithdraw: false,
-        remainingMinutes: null,
-        reason: "已有其他玩家复用该汉化包，成品已归入社区公共库；仅可删除你的个人任务记录",
-      });
-      continue;
-    }
+    const notOwner = Boolean(art.createdByUserId && art.createdByUserId !== params.userId);
+    const reusedByOthers = reusedByOthersSet.has(art.id);
     const elapsedMs = now - art.createdAt.getTime();
-    if (elapsedMs > WITHDRAW_WINDOW_MS) {
-      result.set(art.id, {
-        canWithdraw: false,
-        remainingMinutes: 0,
-        reason: `已超过生成后 ${ARTIFACT_WITHDRAW_WINDOW_MINUTES} 分钟撤回期，成品已归入社区公共库；仅可删除你的个人任务记录`,
-      });
+    const expired = elapsedMs > WITHDRAW_WINDOW_MS;
+
+    if (notOwner || reusedByOthers || expired) {
+      if (params.isAdmin) {
+        result.set(art.id, {
+          canWithdraw: true,
+          remainingMinutes: expired
+            ? 0
+            : Math.max(1, Math.ceil((WITHDRAW_WINDOW_MS - elapsedMs) / (60 * 1000))),
+          reason: null,
+          isAdminOverride: true,
+          adminWarning: buildAdminOverrideWarning({ notOwner, reusedByOthers, expired }),
+        });
+        continue;
+      }
+
+      if (notOwner) {
+        result.set(art.id, {
+          canWithdraw: false,
+          remainingMinutes: null,
+          reason: "该成品由其他用户首次贡献，仅可删除你的个人任务记录",
+        });
+      } else if (reusedByOthers) {
+        result.set(art.id, {
+          canWithdraw: false,
+          remainingMinutes: null,
+          reason: "已有其他玩家复用该汉化包，成品已归入社区公共库；仅可删除你的个人任务记录",
+        });
+      } else {
+        result.set(art.id, {
+          canWithdraw: false,
+          remainingMinutes: 0,
+          reason: `已超过生成后 ${ARTIFACT_WITHDRAW_WINDOW_MINUTES} 分钟撤回期，成品已归入社区公共库；仅可删除你的个人任务记录`,
+        });
+      }
       continue;
     }
+
     const remainingMinutes = Math.max(
       1,
       Math.ceil((WITHDRAW_WINDOW_MS - elapsedMs) / (60 * 1000)),
@@ -702,6 +734,8 @@ export async function getArtifactWithdrawEligibilityMap(params: {
       canWithdraw: true,
       remainingMinutes,
       reason: null,
+      isAdminOverride: false,
+      adminWarning: null,
     });
   }
 

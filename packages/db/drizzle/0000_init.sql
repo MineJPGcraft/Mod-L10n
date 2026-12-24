@@ -86,6 +86,7 @@ CREATE TABLE IF NOT EXISTS "mod_versions" (
 CREATE UNIQUE INDEX IF NOT EXISTS "mod_versions_source_sha256_uidx" ON "mod_versions" ("source_sha256");
 CREATE INDEX IF NOT EXISTS "mod_versions_dedup_meta_idx" ON "mod_versions" ("loader", "mod_id", "mod_version", "mc_version");
 CREATE INDEX IF NOT EXISTS "mod_versions_dedup_mod_version_idx" ON "mod_versions" ("mod_id", "mod_version", "lang_format");
+CREATE INDEX IF NOT EXISTS "mod_versions_lower_mod_id_version_idx" ON "mod_versions" (lower("mod_id"), lower(btrim("mod_version")), "lang_format");
 
 -- Translation Artifacts (Public Plaza)
 CREATE TABLE IF NOT EXISTS "translation_artifacts" (

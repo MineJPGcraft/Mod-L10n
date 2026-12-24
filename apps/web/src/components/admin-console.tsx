@@ -6,6 +6,7 @@ import {
   Ban,
   BookOpen,
   CheckCircle2,
+  Database,
   Eye,
   EyeOff,
   FolderSearch,
@@ -146,6 +147,20 @@ interface UserFilterRef {
   label: string;
 }
 
+interface ReindexReport {
+  scannedArtifacts: number;
+  normalizedVersions: number;
+  alignedDisplayNames: number;
+  deduplicatedGroups: number;
+  deduplicatedReplicas: number;
+  verifiedR2Bundles: number;
+  syncedEntryCounts: number;
+  missingLangFiles: number;
+  invalidatedPackCaches: number;
+  indexesEnsured: number;
+  durationMs: number;
+}
+
 const DOMAIN_LABELS: Record<GlossaryDomain, string> = {
   vanilla: "原版物品/方块",
   mod_common: "模组通用术语",
@@ -165,12 +180,21 @@ const TABS: Array<{ id: AdminTab; label: string; icon: typeof Package }> = [
 export function AdminConsole() {
   const userModalRef = useRef<HTMLDialogElement>(null);
   const userModalTitleId = useId();
+  const reindexModalRef = useRef<HTMLDialogElement>(null);
+  const reindexModalTitleId = useId();
 
   const [activeTab, setActiveTab] = useState<AdminTab>("artifacts");
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [loadingTab, setLoadingTab] = useState(false);
+
+  // Manual Reindex Modal State
+  const [reindexDeduplicate, setReindexDeduplicate] = useState(true);
+  const [reindexVerifyR2, setReindexVerifyR2] = useState(true);
+  const [reindexInvalidatePacks, setReindexInvalidatePacks] = useState(true);
+  const [reindexReport, setReindexReport] = useState<ReindexReport | null>(null);
+  const [reindexError, setReindexError] = useState<string | null>(null);
 
   // Tab 1: Artifacts
   const [artifacts, setArtifacts] = useState<AdminArtifactItem[]>([]);
@@ -477,6 +501,38 @@ export function AdminConsole() {
     }
   };
 
+  const openReindexModal = () => {
+    setReindexError(null);
+    reindexModalRef.current?.showModal();
+  };
+
+  const runManualReindex = async () => {
+    setBusyId("reindex");
+    setReindexError(null);
+    try {
+      const res = await fetch("/api/admin/artifacts/reindex", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deduplicateByModVersion: reindexDeduplicate,
+          verifyR2Bundles: reindexVerifyR2,
+          invalidatePackCache: reindexInvalidatePacks,
+        }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.message ?? "重新索引失败");
+      setReindexReport((body.report as ReindexReport) ?? null);
+      flash("ok", body.message ?? "已完成全部成品重新索引");
+      await refreshAllVisible();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "重新索引失败";
+      setReindexError(msg);
+      flash("err", msg);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const toggleArtifactVisibility = async (item: AdminArtifactItem) => {
     setBusyId(item.artifactId);
     try {
@@ -702,23 +758,38 @@ export function AdminConsole() {
           </p>
         </div>
 
-        <div className="surface-card flex flex-col justify-between rounded-2xl p-4">
+        <div className="surface-card flex flex-col justify-between gap-2 rounded-2xl p-4">
           <p className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>
-            存储运维
+            索引与存储运维
           </p>
-          <button
-            type="button"
-            disabled={busyId === "cleanup"}
-            onClick={triggerCleanup}
-            className="btn-primary mt-2 w-full text-xs sm:text-sm"
-          >
-            {busyId === "cleanup" ? (
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-            ) : (
-              <RefreshCw className="h-4 w-4" aria-hidden="true" />
-            )}
-            <span>触发清理巡检</span>
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={busyId === "reindex"}
+              onClick={openReindexModal}
+              className="btn-primary flex-1 px-2.5 text-xs"
+            >
+              {busyId === "reindex" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Database className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>重索引成品</span>
+            </button>
+            <button
+              type="button"
+              disabled={busyId === "cleanup"}
+              onClick={triggerCleanup}
+              className="btn-secondary flex-1 px-2.5 text-xs"
+            >
+              {busyId === "cleanup" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>清理巡检</span>
+            </button>
+          </div>
         </div>
       </section>
 
@@ -848,6 +919,19 @@ export function AdminConsole() {
               <option value="public">仅公开</option>
               <option value="hidden">仅隐藏</option>
             </select>
+            <button
+              type="button"
+              disabled={busyId === "reindex"}
+              onClick={openReindexModal}
+              className="btn-secondary shrink-0 text-xs sm:text-sm"
+            >
+              {busyId === "reindex" ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Database className="h-4 w-4" aria-hidden="true" />
+              )}
+              <span>重新索引全部成品</span>
+            </button>
           </div>
 
           <div className="space-y-3">
@@ -2011,6 +2095,194 @@ export function AdminConsole() {
               />
             </div>
           )}
+        </div>
+      </dialog>
+      {/* Manual Reindex All Artifacts Modal (<dialog>) */}
+      <dialog
+        ref={reindexModalRef}
+        aria-labelledby={reindexModalTitleId}
+        className="modal-dialog modal-dialog-wide"
+      >
+        <div className="space-y-5 p-5 sm:p-6">
+          <div
+            className="flex items-start justify-between gap-3 border-b pb-4"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <div>
+              <h2 id={reindexModalTitleId} className="text-lg font-bold sm:text-xl">
+                重新索引全部已翻译成品
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed sm:text-sm" style={{ color: "var(--text-muted)" }}>
+                版本升级后运行一次即可补建数据库复用索引、规范化模组名称与版本号、对齐同模组版本历史副本并刷新旧版缓存，使旧成品立即支持新规则复用与广场归类。
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => reindexModalRef.current?.close()}
+              aria-label="关闭重索引弹窗"
+              className="inline-flex min-h-10 min-w-10 shrink-0 cursor-pointer items-center justify-center rounded-xl border"
+              style={{
+                borderColor: "var(--border-subtle)",
+                backgroundColor: "var(--surface-elevated)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <X className="h-4.5 w-4.5" aria-hidden="true" />
+            </button>
+          </div>
+
+          <fieldset className="space-y-3" disabled={busyId === "reindex"}>
+            <legend className="text-xs font-semibold" style={{ color: "var(--text-muted)" }}>
+              执行选项
+            </legend>
+
+            <label className="surface-elevated flex cursor-pointer items-start gap-3 rounded-xl p-3">
+              <input
+                type="checkbox"
+                checked={reindexDeduplicate}
+                onChange={(e) => setReindexDeduplicate(e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0"
+              />
+              <span className="space-y-0.5 text-xs sm:text-sm">
+                <span className="block font-semibold" style={{ color: "var(--text-primary)" }}>
+                  对齐同模组版本的历史重复成品
+                </span>
+                <span className="block" style={{ color: "var(--text-muted)" }}>
+                  将跨加载器/跨游戏版本的相同模组版本对齐至最优译文并隐藏广场多余副本，同时保留每个历史 JAR 的 SHA-256 秒传复用记录。
+                </span>
+              </span>
+            </label>
+
+            <label className="surface-elevated flex cursor-pointer items-start gap-3 rounded-xl p-3">
+              <input
+                type="checkbox"
+                checked={reindexVerifyR2}
+                onChange={(e) => setReindexVerifyR2(e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0"
+              />
+              <span className="space-y-0.5 text-xs sm:text-sm">
+                <span className="block font-semibold" style={{ color: "var(--text-primary)" }}>
+                  校验 R2 永久词条包并同步词条数与格式
+                </span>
+                <span className="block" style={{ color: "var(--text-muted)" }}>
+                  读取 R2 中的结构化词条文件，修正词条统计数、语言格式（.json / .lang）与原始版本范围。
+                </span>
+              </span>
+            </label>
+
+            <label className="surface-elevated flex cursor-pointer items-start gap-3 rounded-xl p-3">
+              <input
+                type="checkbox"
+                checked={reindexInvalidatePacks}
+                onChange={(e) => setReindexInvalidatePacks(e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0"
+              />
+              <span className="space-y-0.5 text-xs sm:text-sm">
+                <span className="block font-semibold" style={{ color: "var(--text-primary)" }}>
+                  清空旧版 ZIP 资源包缓存
+                </span>
+                <span className="block" style={{ color: "var(--text-muted)" }}>
+                  推荐在资源包打包规范升级后开启：清空旧缓存后，下次下载自动按最新 pack.mcmeta 与署名规则毫秒级重建。
+                </span>
+              </span>
+            </label>
+          </fieldset>
+
+          {reindexError && (
+            <div
+              role="alert"
+              className="rounded-xl border px-3.5 py-2.5 text-xs font-medium sm:text-sm"
+              style={{
+                borderColor: "var(--danger)",
+                color: "var(--danger)",
+                backgroundColor: "color-mix(in oklab, var(--danger) 8%, transparent)",
+              }}
+            >
+              {reindexError}
+            </div>
+          )}
+
+          {reindexReport && (
+            <div
+              role="status"
+              className="space-y-2.5 rounded-xl border p-4"
+              style={{
+                borderColor: "var(--success)",
+                backgroundColor: "color-mix(in oklab, var(--success) 7%, var(--surface-card))",
+              }}
+            >
+              <p className="flex items-center gap-1.5 text-sm font-bold" style={{ color: "var(--success)" }}>
+                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>重索引已完成（耗时 {reindexReport.durationMs.toLocaleString()} ms）</span>
+              </p>
+              <dl className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
+                <div>
+                  <dt style={{ color: "var(--text-muted)" }}>扫描成品</dt>
+                  <dd className="font-bold tabular-nums">{reindexReport.scannedArtifacts}</dd>
+                </div>
+                <div>
+                  <dt style={{ color: "var(--text-muted)" }}>规范化元数据</dt>
+                  <dd className="font-bold tabular-nums">
+                    {reindexReport.normalizedVersions}（名称对齐 {reindexReport.alignedDisplayNames}）
+                  </dd>
+                </div>
+                <div>
+                  <dt style={{ color: "var(--text-muted)" }}>重复版本对齐</dt>
+                  <dd className="font-bold tabular-nums">
+                    {reindexReport.deduplicatedGroups} 组 / {reindexReport.deduplicatedReplicas} 副本
+                  </dd>
+                </div>
+                <div>
+                  <dt style={{ color: "var(--text-muted)" }}>校验 R2 词条</dt>
+                  <dd className="font-bold tabular-nums">
+                    {reindexReport.verifiedR2Bundles}（校正 {reindexReport.syncedEntryCounts}）
+                  </dd>
+                </div>
+                <div>
+                  <dt style={{ color: "var(--text-muted)" }}>失效旧 ZIP 缓存</dt>
+                  <dd className="font-bold tabular-nums">{reindexReport.invalidatedPackCaches}</dd>
+                </div>
+                <div>
+                  <dt style={{ color: "var(--text-muted)" }}>数据库索引</dt>
+                  <dd className="font-bold tabular-nums">
+                    已核验 {reindexReport.indexesEnsured} 项
+                    {reindexReport.missingLangFiles > 0
+                      ? ` · 缺失 ${reindexReport.missingLangFiles}`
+                      : ""}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              disabled={busyId === "reindex"}
+              onClick={() => reindexModalRef.current?.close()}
+              className="btn-secondary text-sm"
+            >
+              关闭
+            </button>
+            <button
+              type="button"
+              disabled={busyId === "reindex"}
+              onClick={runManualReindex}
+              className="btn-primary text-sm"
+            >
+              {busyId === "reindex" ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  <span>正在重新索引…</span>
+                </>
+              ) : (
+                <>
+                  <Database className="h-4 w-4" aria-hidden="true" />
+                  <span>开始重新索引</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
       </dialog>
     </div>

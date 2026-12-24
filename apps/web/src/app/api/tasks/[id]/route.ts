@@ -141,7 +141,20 @@ export async function DELETE(
         .limit(1);
 
       if (artifact) {
-        await storage.deleteObject(artifact.langR2Key).catch(() => {});
+        const otherLangRefs = await db
+          .select({ id: translationArtifacts.id })
+          .from(translationArtifacts)
+          .where(
+            and(
+              eq(translationArtifacts.langR2Key, artifact.langR2Key),
+              ne(translationArtifacts.id, artifact.id),
+            ),
+          )
+          .limit(1);
+
+        if (otherLangRefs.length === 0) {
+          await storage.deleteObject(artifact.langR2Key).catch(() => {});
+        }
         if (artifact.packR2Key) {
           await storage.deleteObject(artifact.packR2Key).catch(() => {});
         }

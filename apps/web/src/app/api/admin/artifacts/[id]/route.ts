@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, translationArtifacts } from "@mod-l10n/db";
 import { getR2Storage } from "@mod-l10n/storage";
@@ -83,8 +83,21 @@ export async function DELETE(
     return NextResponse.json({ message: "翻译成品不存在" }, { status: 404 });
   }
 
+  const otherRefs = await db
+    .select({ id: translationArtifacts.id })
+    .from(translationArtifacts)
+    .where(
+      and(
+        eq(translationArtifacts.langR2Key, existing.langR2Key),
+        ne(translationArtifacts.id, id),
+      ),
+    )
+    .limit(1);
+
   const storage = getR2Storage();
-  await storage.deleteObject(existing.langR2Key).catch(() => {});
+  if (otherRefs.length === 0) {
+    await storage.deleteObject(existing.langR2Key).catch(() => {});
+  }
   if (existing.packR2Key) {
     await storage.deleteObject(existing.packR2Key).catch(() => {});
   }

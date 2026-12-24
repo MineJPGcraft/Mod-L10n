@@ -1,6 +1,10 @@
 import { and, desc, eq, gte, ne, sql } from "drizzle-orm";
 import type { PgBoss } from "pg-boss";
-import { ArchiveSecurityError, isReliableModVersion } from "@mod-l10n/core";
+import {
+  ArchiveSecurityError,
+  evaluateCrossFormatKeyCompatibility,
+  isReliableModVersion,
+} from "@mod-l10n/core";
 import {
   getDb,
   mods,
@@ -151,19 +155,24 @@ export async function runParseJob(
       parsed.existingTargetLangFiles[0]?.format ??
       "json";
 
-    // Layer-2 metadata deduplication: same (mod_id, mod_version, lang_format),
-    // independent of mod loader or Minecraft version, because mod language files
-    // are tied to the mod release itself and exported to any target MC pack format on download.
-    // Skip when modVersion is an unresolved placeholder/default (e.g. "${file.jarVersion}" or "0.0.0")
-    // so distinct mod releases never collide.
+    // Layer-2 metadata deduplication: same (mod_id, mod_version, target_lang),
+    // independent of mod loader, Minecraft version, or .lang/.json container format.
+    // - Same langFormat (.json <-> .json or .lang <-> .lang): reuse directly.
+    // - Cross langFormat (.lang <-> .json, e.g. Forge 1.12.2 vs Fabric 1.20.6):
+    //   verify >= 85% key coverage against the candidate's stored R2 langs/ JSON bundle
+    //   so synced multi-version mods reuse seamlessly while unrelated major rewrites do not collide.
+    // Skip when modVersion is an unresolved placeholder/default (e.g. "${file.jarVersion}" or "0.0.0").
     if (parsed.metadata && isReliableModVersion(modVersion)) {
       const normalizedModId = modId.trim().toLowerCase();
       const normalizedModVersion = modVersion.trim().toLowerCase();
 
-      const existingByMeta = await db
+      const candidateRows = await db
         .select({
           modVersionId: modVersions.id,
           artifactId: translationArtifacts.id,
+          langFormat: modVersions.langFormat,
+          langR2Key: translationArtifacts.langR2Key,
+          entryCount: translationArtifacts.entryCount,
         })
         .from(modVersions)
         .innerJoin(
@@ -177,30 +186,110 @@ export async function runParseJob(
           and(
             eq(sql`lower(${modVersions.modId})`, normalizedModId),
             eq(sql`lower(btrim(${modVersions.modVersion}))`, normalizedModVersion),
-            eq(modVersions.langFormat, langFormat),
           ),
         )
-        .orderBy(desc(translationArtifacts.createdAt))
-        .limit(1);
+        .orderBy(
+          sql`CASE WHEN ${modVersions.langFormat} = ${langFormat} THEN 0 ELSE 1 END`,
+          desc(translationArtifacts.entryCount),
+          desc(translationArtifacts.createdAt),
+        )
+        .limit(5);
 
-      if (existingByMeta[0]) {
+      let matchedCandidate: {
+        modVersionId: string;
+        artifactId: string;
+        crossFormat: boolean;
+        coverageRatio?: number;
+      } | null = null;
+
+      // Lazily build incoming key map only if we encounter a cross-format candidate
+      let incomingNamespaces: Record<string, Record<string, string>> | null = null;
+
+      for (const candidate of candidateRows) {
+        if (candidate.langFormat === langFormat) {
+          matchedCandidate = {
+            modVersionId: candidate.modVersionId,
+            artifactId: candidate.artifactId,
+            crossFormat: false,
+          };
+          break;
+        }
+
+        if (!incomingNamespaces) {
+          incomingNamespaces = {};
+          const incomingFiles =
+            parsed.sourceLangFiles.length > 0
+              ? parsed.sourceLangFiles
+              : parsed.existingTargetLangFiles;
+          for (const lf of incomingFiles) {
+            incomingNamespaces[lf.namespace] = {
+              ...(incomingNamespaces[lf.namespace] ?? {}),
+              ...lf.entries,
+            };
+          }
+        }
+
+        try {
+          const rawBundle = await storage.getObjectText(candidate.langR2Key);
+          const bundle = JSON.parse(rawBundle) as {
+            namespaces?: Record<string, Record<string, string>>;
+            sourceNamespaces?: Record<string, Record<string, string>>;
+          };
+          const existingNamespaces = bundle.namespaces ?? bundle.sourceNamespaces ?? {};
+          const check = evaluateCrossFormatKeyCompatibility({
+            incomingNamespaces,
+            existingNamespaces,
+          });
+          if (check.compatible) {
+            matchedCandidate = {
+              modVersionId: candidate.modVersionId,
+              artifactId: candidate.artifactId,
+              crossFormat: true,
+              coverageRatio: check.coverageRatio,
+            };
+            break;
+          }
+          log.info(
+            {
+              candidateArtifactId: candidate.artifactId,
+              modId,
+              modVersion,
+              incomingFormat: langFormat,
+              candidateFormat: candidate.langFormat,
+              coverageRatio: Number(check.coverageRatio.toFixed(3)),
+              matchedKeys: check.matchedKeys,
+              incomingKeys: check.incomingKeys,
+            },
+            "Cross-format candidate key coverage below threshold; skipping reuse",
+          );
+        } catch (err) {
+          log.warn(
+            { err, candidateArtifactId: candidate.artifactId, langR2Key: candidate.langR2Key },
+            "Failed to inspect candidate R2 lang bundle for cross-format reuse",
+          );
+        }
+      }
+
+      if (matchedCandidate) {
         log.info(
           {
-            artifactId: existingByMeta[0].artifactId,
+            artifactId: matchedCandidate.artifactId,
             modId,
             modVersion,
             loader,
             mcVersion,
             langFormat,
+            crossFormat: matchedCandidate.crossFormat,
+            coverageRatio: matchedCandidate.coverageRatio,
           },
-          "Layer-2 mod-version dedup hit (cross-loader/MC); reusing existing translation artifact",
+          "Layer-2 mod-version dedup hit (cross-loader/MC/format); reusing existing translation artifact",
         );
         await db
           .update(translationTasks)
           .set({
             status: "reused_artifact",
-            modVersionId: existingByMeta[0].modVersionId,
-            artifactId: existingByMeta[0].artifactId,
+            modVersionId: matchedCandidate.modVersionId,
+            artifactId: matchedCandidate.artifactId,
             uploadSha256: actualSha256,
             updatedAt: new Date(),
           })

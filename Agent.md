@@ -26,9 +26,9 @@
 5. **代码级翻译校验不可省略**
    - 绝对不要仅依赖 Prompt 保证翻译格式正确。所有 AI 翻译输出（包括常规流程与高级探索模式回收的文件）都必须通过 [placeholders.ts](file:///d:/Data/Repositories/Mod-L10n/packages/core/src/placeholders.ts) 的 `validateTranslationBatch()` 强校验：Key 集合严格一致 + 所有占位符/颜色码/转义符/富文本标签多重集合一致。
    - 校验失败时**只定向重试失败的少数 Key**（最多 2 轮），绝不重翻整批；仍失败则回退保留英文原文并记录 `qualityWarnings`，绝不生成损坏游戏显示的词条。
-6. **两层去重（跨加载器/MC 版本复用）+ 活跃任务并发锁 + 实时协作取消**
+6. **两层去重（跨加载器/MC 版本/格式复用）+ 活跃任务并发锁 + 实时协作取消**
    - 层 1：`mod_versions.source_sha256` UNIQUE 约束，供 `/api/tasks/prepare` 实现浏览器端 SHA-256 秒传（不消耗限额）。
-   - 层 2：`mod_versions` 索引 `mod_versions_dedup_mod_version_idx (mod_id, mod_version, lang_format)`，供 `mod.parse` 在解包后按「同 ModID + 同模组版本 + 同语言格式」**跨加载器与跨 Minecraft 版本**复用已有成品（因为同一模组版本的语言文件与加载器/游戏版本无关；下载时再按用户选择的目标 Minecraft 版本动态导出对应 `pack.mcmeta` 资源包）。
+   - 层 2：`mod_versions` 表达式索引 `mod_versions_lower_mod_id_ver_only_idx (lower(mod_id), lower(btrim(mod_version)))`，供 `mod.parse` 在解包后按「同 ModID + 同模组版本 + 同目标语言」**跨加载器、跨 Minecraft 版本及跨 `.lang`/`.json` 格式**复用已有成品（同格式直接复用；跨 `.lang` ↔ `.json` 时通过 `evaluateCrossFormatKeyCompatibility()` 核对 R2 词条包 Key 覆盖率 ≥ 85% 才复用，防止异质大版本误撞车）。
    - 并发锁：`translation_tasks` 上的部分唯一索引 `translation_tasks_active_sha256_uidx`（覆盖所有 `ACTIVE_TASK_STATUSES`，不含 `cancelled`）。
    - 实时取消：用户调用 `POST /api/tasks/[id]/cancel` 将任务置为 `cancelled`；Worker 通过 [cancellation.ts](file:///d:/Data/Repositories/Mod-L10n/apps/worker/src/jobs/cancellation.ts) 的 `createTaskCancellationMonitor()`（1200ms 轮询数据库）将 `AbortSignal` 透传至 `LlmRateLimiter.schedule()`、`ToolLoopAgent.generate()` 及外部沙箱子进程，所有状态回写均带 `WHERE status <> 'cancelled'` 防止覆盖终态，并自动清理 `tmp/` 与 checkpoint。
 7. **R2 分层存储与冷包秒级重打包**

@@ -833,3 +833,71 @@ export function parseModArchive(
     fallbackReasons,
   };
 }
+
+export interface CrossFormatReuseCheck {
+  compatible: boolean;
+  coverageRatio: number;
+  matchedKeys: number;
+  incomingKeys: number;
+  existingKeys: number;
+}
+
+function collectNormalizedLangKeys(
+  namespaces: Record<string, Record<string, string>>,
+): Set<string> {
+  const keys = new Set<string>();
+  for (const [ns, entries] of Object.entries(namespaces)) {
+    const normalizedNs = ns.trim().toLowerCase();
+    for (const key of Object.keys(entries ?? {})) {
+      keys.add(`${normalizedNs}::${key}`);
+    }
+  }
+  return keys;
+}
+
+/**
+ * Checks whether an existing translated artifact's key set sufficiently covers
+ * an incoming mod archive's language keys when reusing across `.lang` and `.json`
+ * formats (e.g. Forge 1.12.2 vs Fabric 1.20.6 for the same mod release).
+ *
+ * Namespace casing is normalized (e.g. `XaeroWorldMap` === `xaeroworldmap`) so
+ * pre-1.11 mixed-case namespaces match modern lowercase namespaces cleanly.
+ */
+export function evaluateCrossFormatKeyCompatibility(params: {
+  incomingNamespaces: Record<string, Record<string, string>>;
+  existingNamespaces: Record<string, Record<string, string>>;
+  minCoverageRatio?: number;
+}): CrossFormatReuseCheck {
+  const minCoverageRatio = params.minCoverageRatio ?? 0.85;
+  const incomingSet = collectNormalizedLangKeys(params.incomingNamespaces);
+  const existingSet = collectNormalizedLangKeys(params.existingNamespaces);
+
+  const incomingKeys = incomingSet.size;
+  const existingKeys = existingSet.size;
+
+  if (incomingKeys === 0 || existingKeys === 0) {
+    return {
+      compatible: false,
+      coverageRatio: 0,
+      matchedKeys: 0,
+      incomingKeys,
+      existingKeys,
+    };
+  }
+
+  let matchedKeys = 0;
+  for (const k of incomingSet) {
+    if (existingSet.has(k)) {
+      matchedKeys += 1;
+    }
+  }
+
+  const coverageRatio = matchedKeys / incomingKeys;
+  return {
+    compatible: coverageRatio >= minCoverageRatio,
+    coverageRatio,
+    matchedKeys,
+    incomingKeys,
+    existingKeys,
+  };
+}

@@ -762,32 +762,32 @@ export function AdminConsole() {
           <p className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>
             索引与存储运维
           </p>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-col gap-2">
             <button
               type="button"
               disabled={busyId === "reindex"}
               onClick={openReindexModal}
-              className="btn-primary flex-1 px-2.5 text-xs"
+              className="btn-primary min-h-9 w-full whitespace-nowrap px-3 py-1.5 text-xs"
             >
               {busyId === "reindex" ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
               ) : (
-                <Database className="h-3.5 w-3.5" aria-hidden="true" />
+                <Database className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               )}
-              <span>重索引成品</span>
+              <span>重新索引成品</span>
             </button>
             <button
               type="button"
               disabled={busyId === "cleanup"}
               onClick={triggerCleanup}
-              className="btn-secondary flex-1 px-2.5 text-xs"
+              className="btn-secondary min-h-9 w-full whitespace-nowrap px-3 py-1.5 text-xs"
             >
               {busyId === "cleanup" ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
               ) : (
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               )}
-              <span>清理巡检</span>
+              <span>触发清理巡检</span>
             </button>
           </div>
         </div>

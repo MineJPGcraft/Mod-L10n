@@ -9,6 +9,7 @@ import {
   buildTranslationChunks,
   generatePackMcmeta,
   parseLangFile,
+  evaluateCrossFormatKeyCompatibility,
   parseModArchive,
   safeSelectiveUnzip,
   sanitizeUserTranslationNotes,
@@ -633,5 +634,64 @@ versionRange="[1.20.1,1.21)"
     expect(parsedPureMod.modValidation.isModArchive).toBe(true);
     expect(parsedPureMod.modValidation.hasTranslatableContent).toBe(false);
     expect(parsedPureMod.needsAgentFallback).toBe(false);
+  });
+
+  it("evaluates cross-format (.lang <-> .json) key compatibility accurately", () => {
+    // Synced multi-version mod (e.g. Xaero's World Map 1.47.0 Forge 1.12.2 .lang vs Fabric 1.20.6 .json)
+    const syncedCheck = evaluateCrossFormatKeyCompatibility({
+      incomingNamespaces: {
+        XaeroWorldMap: {
+          "gui.xaero_open_map": "Open World Map",
+          "gui.xaero_settings": "World Map Settings",
+          "gui.xaero_zoom_in": "Zoom In",
+          "gui.xaero_zoom_out": "Zoom Out",
+          "gui.xaero_waypoints": "Waypoints",
+          "gui.xaero_lighting": "Lighting",
+          "gui.xaero_caves": "Cave Mode",
+        },
+      },
+      existingNamespaces: {
+        xaeroworldmap: {
+          "gui.xaero_open_map": "打开世界地图",
+          "gui.xaero_settings": "世界地图设置",
+          "gui.xaero_zoom_in": "放大",
+          "gui.xaero_zoom_out": "缩小",
+          "gui.xaero_waypoints": "路径点",
+          "gui.xaero_lighting": "光照",
+          "gui.xaero_caves": "洞穴模式",
+          "gui.xaero_modern_only_option": "仅新版特性",
+        },
+      },
+    });
+    expect(syncedCheck.compatible).toBe(true);
+    expect(syncedCheck.coverageRatio).toBe(1);
+    expect(syncedCheck.matchedKeys).toBe(7);
+
+    // Unrelated major rewrite sharing the same version string (1.12.2 tile.*.name vs 1.21.1 block.*.*)
+    const incompatibleCheck = evaluateCrossFormatKeyCompatibility({
+      incomingNamespaces: {
+        demo: {
+          "tile.demo_ore.name": "Demo Ore",
+          "item.demo_ingot.name": "Demo Ingot",
+          "itemGroup.demo": "Demo Mod",
+        },
+      },
+      existingNamespaces: {
+        demo: {
+          "block.demo.demo_ore": "示例矿石",
+          "item.demo.demo_ingot": "示例锭",
+          "itemGroup.demo": "示例模组",
+        },
+      },
+    });
+    expect(incompatibleCheck.compatible).toBe(false);
+    expect(incompatibleCheck.coverageRatio).toBeLessThan(0.5);
+
+    // Empty namespaces must never be treated as compatible
+    const emptyCheck = evaluateCrossFormatKeyCompatibility({
+      incomingNamespaces: {},
+      existingNamespaces: { demo: { k: "v" } },
+    });
+    expect(emptyCheck.compatible).toBe(false);
   });
 });

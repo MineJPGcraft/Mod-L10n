@@ -1,5 +1,8 @@
 import { desc, eq, sql } from "drizzle-orm";
-import { isReliableModVersion } from "@mod-l10n/core";
+import {
+  evaluateCrossFormatKeyCompatibility,
+  isReliableModVersion,
+} from "@mod-l10n/core";
 import {
   getDb,
   mods,
@@ -99,6 +102,7 @@ export async function reindexAllArtifacts(
   const indexStatements = [
     sql`CREATE INDEX IF NOT EXISTS "mod_versions_dedup_mod_version_idx" ON "mod_versions" ("mod_id", "mod_version", "lang_format")`,
     sql`CREATE INDEX IF NOT EXISTS "mod_versions_lower_mod_id_version_idx" ON "mod_versions" (lower("mod_id"), lower(btrim("mod_version")), "lang_format")`,
+    sql`CREATE INDEX IF NOT EXISTS "mod_versions_lower_mod_id_ver_only_idx" ON "mod_versions" (lower("mod_id"), lower(btrim("mod_version")))`,
     sql`CREATE INDEX IF NOT EXISTS "mod_versions_dedup_meta_idx" ON "mod_versions" ("loader", "mod_id", "mod_version", "mc_version")`,
     sql`CREATE INDEX IF NOT EXISTS "translation_artifacts_public_created_idx" ON "translation_artifacts" ("is_public", "created_at")`,
   ];
@@ -149,10 +153,11 @@ export async function reindexAllArtifacts(
     }
   }
 
-  // Mutable working state per row so deduplication sees updated fields
+  // Mutable working state per row so deduplication sees updated fields & loaded namespaces
   const state = rows.map((r) => ({
     ...r,
     missingLang: false,
+    cachedNamespaces: null as Record<string, Record<string, string>> | null,
   }));
 
   // 3. Normalize metadata & optionally verify R2 langs/ bundles
@@ -175,6 +180,7 @@ export async function reindexAllArtifacts(
       try {
         const rawJson = await storage.getObjectText(item.langR2Key);
         const bundle = JSON.parse(rawJson) as StoredLangBundle;
+        item.cachedNamespaces = bundle.namespaces ?? bundle.sourceNamespaces ?? null;
         report.verifiedR2Bundles += 1;
 
         const actualCount = Object.values(bundle.namespaces ?? {}).reduce(
@@ -270,12 +276,28 @@ export async function reindexAllArtifacts(
     }
   });
 
-  // 4. Align duplicate cross-loader / cross-MC artifacts sharing the same mod version
+  // 4. Align duplicate cross-loader / cross-MC / cross-format artifacts sharing the same mod version
   if (deduplicateByModVersion) {
+    const loadNamespaces = async (
+      item: (typeof state)[number],
+    ): Promise<Record<string, Record<string, string>> | null> => {
+      if (item.cachedNamespaces) return item.cachedNamespaces;
+      if (item.missingLang) return null;
+      try {
+        const rawJson = await storage.getObjectText(item.langR2Key);
+        const bundle = JSON.parse(rawJson) as StoredLangBundle;
+        item.cachedNamespaces = bundle.namespaces ?? bundle.sourceNamespaces ?? null;
+        return item.cachedNamespaces;
+      } catch {
+        item.missingLang = true;
+        return null;
+      }
+    };
+
     const groups = new Map<string, typeof state>();
     for (const item of state) {
       if (!isReliableModVersion(item.modVersion)) continue;
-      const key = `${item.modId.toLowerCase()}::${item.modVersion.toLowerCase()}::${item.langFormat}::${item.targetLang.toLowerCase()}`;
+      const key = `${item.modId.toLowerCase()}::${item.modVersion.toLowerCase()}::${item.targetLang.toLowerCase()}`;
       const list = groups.get(key);
       if (list) {
         list.push(item);
@@ -301,6 +323,22 @@ export async function reindexAllArtifacts(
       let groupHadReplicaChanges = false;
 
       for (const replica of sorted.slice(1)) {
+        // When formats differ (.lang vs .json), verify key overlap (>= 85%) before merging
+        // so unrelated major rewrites that share a version string (e.g. 1.0.0) stay separate.
+        if (replica.langFormat !== canonical.langFormat) {
+          const [canonicalNs, replicaNs] = await Promise.all([
+            loadNamespaces(canonical),
+            loadNamespaces(replica),
+          ]);
+          if (!canonicalNs || !replicaNs) continue;
+
+          const check = evaluateCrossFormatKeyCompatibility({
+            incomingNamespaces: replicaNs,
+            existingNamespaces: canonicalNs,
+          });
+          if (!check.compatible) continue;
+        }
+
         const needsSync =
           replica.langR2Key !== canonical.langR2Key ||
           replica.entryCount !== canonical.entryCount ||

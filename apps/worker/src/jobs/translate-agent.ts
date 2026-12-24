@@ -124,6 +124,7 @@ export async function runAgentFallbackJob(
       throw new TaskCancelledError();
     }
 
+    const metaJson = version.metaJson as { mcVersionRaw?: string | null } | null;
     const artifactId = await finalizeTranslationArtifact({
       taskId,
       modVersionId: version.id,
@@ -131,6 +132,7 @@ export async function runAgentFallbackJob(
       modName: version.displayName,
       modVersion: version.modVersion,
       mcVersion: version.mcVersion,
+      mcVersionRaw: initialParse.metadata?.mcVersionRaw ?? metaJson?.mcVersionRaw ?? null,
       targetLang: task.targetLang,
       langFormat: version.langFormat === "lang" ? "lang" : "json",
       iconBytes: initialParse.metadata?.iconBytes ?? null,

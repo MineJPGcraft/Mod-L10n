@@ -24,6 +24,7 @@ export interface StoredLangBundle {
   modName: string;
   modVersion: string;
   mcVersion: string;
+  mcVersionRaw?: string | null;
   targetLang: string;
   langFormat: LangFormat;
   sourceNamespaces: Record<string, Record<string, string>>;
@@ -257,11 +258,13 @@ export async function ensureArtifactPackDownloadUrl(artifactId: string): Promise
   if (needsRebuild) {
     const rawJson = await storage.getObjectText(detail.artifact.langR2Key);
     const bundle = JSON.parse(rawJson) as StoredLangBundle;
+    const versionMeta = detail.version.metaJson as { mcVersionRaw?: string | null } | null;
 
     const { zipBytes } = buildResourcePackZip({
       modName: detail.version.displayName,
       modVersion: detail.version.modVersion,
       mcVersion: detail.version.mcVersion,
+      mcVersionRaw: bundle.mcVersionRaw ?? versionMeta?.mcVersionRaw ?? null,
       targetLang: detail.artifact.targetLang,
       namespaces: bundle.namespaces,
       langFormat: detail.version.langFormat === "lang" ? "lang" : "json",

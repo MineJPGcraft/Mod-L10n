@@ -122,6 +122,69 @@ versionRange="[1.21.10,1.22)"
 
     const trailingJson = `{ "a": "One", "b": "Two", }`;
     expect(parseLangFile(trailingJson, "json")).toEqual({ a: "One", b: "Two" });
+
+    // JSONC comments + URLs inside strings (must not corrupt https://)
+    const jsonc = `{
+      // Header comment
+      "item.link": "Visit https://mcjpg.org // keep inside string",
+      /* Multi-line
+         block comment */
+      "item.end": "Done",
+    }`;
+    expect(parseLangFile(jsonc, "json")).toEqual({
+      "item.link": "Visit https://mcjpg.org // keep inside string",
+      "item.end": "Done",
+    });
+
+    // Legacy .lang Java \uXXXX unicode escape decoding
+    const unicodeLegacy = `item.jade.name=\\u7389\\u4f69\n`;
+    expect(parseLangFile(unicodeLegacy, "lang")).toEqual({
+      "item.jade.name": "玉佩",
+    });
+  });
+
+  it("resolves Forge/NeoForge ${file.jarVersion} from MANIFEST.MF and detects META-INF/jarjar/*.jar", () => {
+    const forgeToml = `
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+
+[[mods]]
+modId="create_demo"
+version="\${file.jarVersion}"
+displayName="Create Demo"
+
+[[dependencies.create_demo]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1,1.21)"
+`;
+    const manifestMf = [
+      "Manifest-Version: 1.0",
+      "Implementation-Title: Create Demo",
+      "Implementation-Version: 6.0.4",
+      "",
+    ].join("\r\n");
+
+    const jarWithManifest = zipSync({
+      "META-INF/mods.toml": strToU8(forgeToml),
+      "META-INF/MANIFEST.MF": strToU8(manifestMf),
+      "META-INF/jarjar/flywheel-1.0.0.jar": new Uint8Array([0x50, 0x4b, 0x05, 0x06]),
+    });
+
+    const parsed = parseModArchive(jarWithManifest);
+    expect(parsed.metadata?.loader).toBe("forge");
+    expect(parsed.metadata?.modVersion).toBe("6.0.4");
+    expect(parsed.manifest.nestedJars).toContain("META-INF/jarjar/flywheel-1.0.0.jar");
+    expect(parsed.needsAgentFallback).toBe(true);
+
+    // Without Implementation-Version in MANIFEST.MF, placeholder resolves safely to "0.0.0" (unreliable for L2 dedup)
+    const jarWithoutManifest = zipSync({
+      "META-INF/mods.toml": strToU8(forgeToml),
+      "assets/create_demo/lang/en_us.json": strToU8(JSON.stringify({ "item.a": "Cogwheel" })),
+    });
+    const parsedNoManifest = parseModArchive(jarWithoutManifest);
+    expect(parsedNoManifest.metadata?.modVersion).toBe("0.0.0");
   });
 
   it("validates placeholders, color codes, and skips non-translatable entries", () => {
@@ -202,6 +265,139 @@ versionRange="[1.21.10,1.22)"
     expect(JSON.parse(strFromU8(unpacked["assets/skytech/lang/zh_cn.json"]!))).toEqual({
       "item.skytech.wrench": "扳手",
     });
+  });
+
+  it("handles 1.7-1.10 vs 1.11-1.12.2 .lang casing, unknown version fallback, ranges, and 26.x formats", () => {
+    // 1. MC 1.7.10 (pack_format 1) -> mixed-case zh_CN.lang
+    const pack1710 = buildResourcePackZip({
+      modName: "OldTech",
+      modVersion: "1.0.0",
+      mcVersion: "1.7.10",
+      langFormat: "lang",
+      namespaces: { OldTech: { "item.gear.name": "齿轮" } },
+    });
+    expect(pack1710.mcmeta.packFormat).toBe(1);
+    expect(pack1710.includedFiles).toContain("assets/OldTech/lang/zh_CN.lang");
+
+    // 2. MC 1.12.2 (pack_format 3) -> strictly lowercase zh_cn.lang & lowercase namespace
+    const pack1122 = buildResourcePackZip({
+      modName: "ModernLegacy",
+      modVersion: "1.2.0",
+      mcVersion: "1.12.2",
+      langFormat: "lang",
+      namespaces: { MyMod: { "item.gear.name": "齿轮" } },
+    });
+    expect(pack1122.mcmeta.packFormat).toBe(3);
+    expect(pack1122.includedFiles).toContain("assets/mymod/lang/zh_cn.lang");
+    expect(pack1122.includedFiles).not.toContain("assets/mymod/lang/zh_CN.lang");
+
+    // 3. Unknown mcVersion with .lang -> falls back to 1.12.2 (pack_format 3 + zh_cn.lang) instead of 34
+    const unknownLangPack = buildResourcePackZip({
+      modName: "MysteryLegacy",
+      modVersion: "1.0.0",
+      mcVersion: "unknown",
+      langFormat: "lang",
+      namespaces: { mystery: { "item.a.name": "神秘物品" } },
+    });
+    expect(unknownLangPack.mcmeta.packFormat).toBe(3);
+    expect(unknownLangPack.mcmeta.usesMinMaxFormat).toBe(false);
+    expect(unknownLangPack.includedFiles).toContain("assets/mystery/lang/zh_cn.lang");
+
+    // 4. Unknown mcVersion with .json -> spans modern supported_formats + min/max_format
+    const unknownJsonMeta = generatePackMcmeta({
+      modName: "MysteryModern",
+      modVersion: "1.0.0",
+      mcVersion: "unknown",
+      langFormat: "json",
+    });
+    const unknownJsonObj = JSON.parse(unknownJsonMeta.packMcmetaJson).pack;
+    expect(unknownJsonObj.pack_format).toBe(34);
+    expect(unknownJsonObj.supported_formats).toEqual({ min_inclusive: 18, max_inclusive: 999 });
+    expect(unknownJsonObj.min_format).toEqual([18, 0]);
+    expect(unknownJsonObj.max_format).toEqual([999, 0]);
+
+    // 5. Declared Maven range [1.20.1,1.21.4] -> emits supported_formats covering 15..46
+    const rangeMeta = generatePackMcmeta({
+      modName: "MultiVerMod",
+      modVersion: "2.0.0",
+      mcVersion: "1.20.1",
+      mcVersionRaw: "[1.20.1,1.21.4]",
+    });
+    const rangeObj = JSON.parse(rangeMeta.packMcmetaJson).pack;
+    expect(rangeObj.pack_format).toBe(15);
+    expect(rangeObj.supported_formats).toEqual({ min_inclusive: 15, max_inclusive: 46 });
+    expect(rangeObj.min_format).toBeUndefined();
+
+    // 6. Range crossing 1.21.9 boundary [1.21.1,1.22) -> emits dual legacy + modern fields
+    const crossMeta = generatePackMcmeta({
+      modName: "CrossMod",
+      modVersion: "3.0.0",
+      mcVersion: "1.21.1",
+      mcVersionRaw: "[1.21.1,1.22)",
+    });
+    const crossObj = JSON.parse(crossMeta.packMcmetaJson).pack;
+    expect(crossObj.pack_format).toBe(34);
+    expect(crossObj.supported_formats).toEqual({ min_inclusive: 34, max_inclusive: 999 });
+    expect(crossObj.min_format).toEqual([34, 0]);
+    expect(crossObj.max_format).toEqual([999, 0]);
+
+    // 7. MC 26.4 exact format (104) with generous max_format (>= 999, no longer capped at 99!)
+    const mc264 = generatePackMcmeta({
+      modName: "Sodium",
+      modVersion: "0.9.4+mc26.4",
+      mcVersion: "26.4",
+    });
+    const mc264Obj = JSON.parse(mc264.packMcmetaJson).pack;
+    expect(mc264.packFormat).toBe(104);
+    expect(mc264Obj.min_format).toEqual([104, 0]);
+    expect(mc264Obj.max_format).toEqual([999, 0]);
+    expect(mc264Obj.supported_formats).toBeUndefined();
+
+    // 8. Merge compatibility warns on 1.7.10 vs 1.12.2 casing difference & recommends 1.12.2 for unknown .lang mods
+    const legacyUnknownCompat = analyzeMergeCompatibility([
+      {
+        artifactId: "u1",
+        modId: "mod_a",
+        displayName: "Mod A",
+        modVersion: "1.0",
+        mcVersion: "unknown",
+        loader: "forge",
+        langFormat: "lang",
+      },
+      {
+        artifactId: "u2",
+        modId: "mod_b",
+        displayName: "Mod B",
+        modVersion: "1.0",
+        mcVersion: "unknown",
+        loader: "forge",
+        langFormat: "lang",
+      },
+    ]);
+    expect(legacyUnknownCompat.recommendedMcVersion).toBe("1.12.2");
+    expect(legacyUnknownCompat.recommendedLangFormat).toBe("lang");
+
+    const mixedLegacyCasing = analyzeMergeCompatibility([
+      {
+        artifactId: "l1",
+        modId: "mod_1710",
+        displayName: "Old 1.7.10",
+        modVersion: "1.0",
+        mcVersion: "1.7.10",
+        loader: "forge",
+        langFormat: "lang",
+      },
+      {
+        artifactId: "l2",
+        modId: "mod_1122",
+        displayName: "Old 1.12.2",
+        modVersion: "1.0",
+        mcVersion: "1.12.2",
+        loader: "forge",
+        langFormat: "lang",
+      },
+    ]);
+    expect(mixedLegacyCasing.warnings.some((w) => w.code === "format_mismatch")).toBe(true);
   });
 
   it("sanitizes benign user translation notes and blocks prompt injection attempts", () => {

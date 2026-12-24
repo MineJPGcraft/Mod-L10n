@@ -1,6 +1,6 @@
 import { and, eq, gte, ne, sql } from "drizzle-orm";
 import type { PgBoss } from "pg-boss";
-import { ArchiveSecurityError } from "@mod-l10n/core";
+import { ArchiveSecurityError, isReliableModVersion } from "@mod-l10n/core";
 import {
   getDb,
   mods,
@@ -152,7 +152,9 @@ export async function runParseJob(
       "json";
 
     // Layer-2 metadata deduplication: same (loader, mod_id, mod_version, mc_version)
-    if (parsed.metadata) {
+    // Skip when modVersion is an unresolved placeholder/default (e.g. "${file.jarVersion}" or "0.0.0")
+    // or mcVersion is "unknown" so distinct mod releases never collide.
+    if (parsed.metadata && isReliableModVersion(modVersion) && mcVersion !== "unknown") {
       const existingByMeta = await db
         .select({
           modVersionId: modVersions.id,
@@ -354,6 +356,7 @@ export async function runParseJob(
         modName: displayName,
         modVersion,
         mcVersion,
+        mcVersionRaw: parsed.metadata?.mcVersionRaw ?? null,
         targetLang: task.targetLang,
         langFormat,
         iconBytes: parsed.metadata?.iconBytes ?? null,

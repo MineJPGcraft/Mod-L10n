@@ -116,9 +116,79 @@ function asString(value: unknown): string | null {
   return null;
 }
 
+/**
+ * Checks whether a mod version string is an unresolved build placeholder or generic default
+ * (such as Forge/NeoForge `${file.jarVersion}`, `@VERSION@`, `0.0.0`, or `unknown`).
+ */
+export function isReliableModVersion(version: string | null | undefined): boolean {
+  const v = version?.trim();
+  if (!v) return false;
+  if (/\$\{[^}]+\}/.test(v) || /@[^@\s]+@/.test(v)) return false;
+  const lower = v.toLowerCase();
+  if (lower === "0.0.0" || lower === "unknown" || lower === "none" || lower === "null") {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Parses a JAR `META-INF/MANIFEST.MF` file into lowercased header keys,
+ * unfolding standard JAR continuation lines (lines beginning with a single space).
+ */
+export function parseJarManifestHeaders(manifestText: string | null): Map<string, string> {
+  const headers = new Map<string, string>();
+  if (!manifestText) return headers;
+
+  const unfoldedLines: string[] = [];
+  for (const rawLine of manifestText.replace(/^\uFEFF/, "").split(/\r?\n/)) {
+    if (!rawLine.trim()) {
+      continue;
+    }
+    if (rawLine.startsWith(" ") && unfoldedLines.length > 0) {
+      unfoldedLines[unfoldedLines.length - 1] += rawLine.slice(1);
+    } else {
+      unfoldedLines.push(rawLine);
+    }
+  }
+
+  for (const line of unfoldedLines) {
+    const colonIdx = line.indexOf(":");
+    if (colonIdx <= 0) continue;
+    const key = line.slice(0, colonIdx).trim().toLowerCase();
+    const val = line.slice(colonIdx + 1).trim();
+    if (key && val && !headers.has(key)) {
+      headers.set(key, val);
+    }
+  }
+  return headers;
+}
+
+function resolveModVersionWithManifest(
+  rawVersion: string | null,
+  manifestHeaders: Map<string, string>,
+): string {
+  if (rawVersion && isReliableModVersion(rawVersion)) {
+    return rawVersion;
+  }
+
+  const candidates = [
+    manifestHeaders.get("implementation-version"),
+    manifestHeaders.get("bundle-version"),
+    manifestHeaders.get("specification-version"),
+  ];
+  for (const candidate of candidates) {
+    if (candidate && isReliableModVersion(candidate)) {
+      return candidate;
+    }
+  }
+
+  return rawVersion && !/\$\{[^}]+\}|@[^@\s]+@/.test(rawVersion) ? rawVersion : "0.0.0";
+}
+
 function parseForgeLikeToml(
   tomlText: string,
   loader: "neoforge" | "forge",
+  manifestHeaders: Map<string, string>,
 ): ExtractedModMetadata | null {
   try {
     const parsed = parseToml(tomlText) as Record<string, unknown>;
@@ -132,7 +202,7 @@ function parseForgeLikeToml(
     if (!modId) return null;
 
     const displayName = asString(firstMod.displayName) ?? modId;
-    const modVersion = asString(firstMod.version) ?? "0.0.0";
+    const modVersion = resolveModVersionWithManifest(asString(firstMod.version), manifestHeaders);
     const description = asString(firstMod.description);
     const iconPath = asString(firstMod.logoFile);
 
@@ -195,7 +265,10 @@ function parseFabricJson(jsonText: string): ExtractedModMetadata | null {
     const depends = parsed.depends as Record<string, unknown> | undefined;
     const rawMc = depends?.minecraft;
     const mcVersionRaw = Array.isArray(rawMc)
-      ? asString(rawMc[0])
+      ? rawMc
+          .map((item) => asString(item))
+          .filter((item): item is string => Boolean(item))
+          .join(" ") || null
       : asString(rawMc);
 
     return {
@@ -241,7 +314,12 @@ function parseQuiltJson(jsonText: string): ExtractedModMetadata | null {
         if (dep && typeof dep === "object") {
           const obj = dep as Record<string, unknown>;
           if (asString(obj.id) === "minecraft") {
-            mcVersionRaw = asString(obj.versions);
+            mcVersionRaw = Array.isArray(obj.versions)
+              ? obj.versions
+                  .map((item) => asString(item))
+                  .filter((item): item is string => Boolean(item))
+                  .join(" ") || null
+              : asString(obj.versions);
             break;
           }
         }
@@ -265,7 +343,10 @@ function parseQuiltJson(jsonText: string): ExtractedModMetadata | null {
   }
 }
 
-function parseLegacyMcmodInfo(jsonText: string): ExtractedModMetadata | null {
+function parseLegacyMcmodInfo(
+  jsonText: string,
+  manifestHeaders: Map<string, string>,
+): ExtractedModMetadata | null {
   try {
     const raw = JSON.parse(jsonText.replace(/^\uFEFF/, "")) as unknown;
     const list = Array.isArray(raw)
@@ -282,7 +363,7 @@ function parseLegacyMcmodInfo(jsonText: string): ExtractedModMetadata | null {
       loader: "forge",
       modId,
       displayName: asString(first.name) ?? modId,
-      modVersion: asString(first.version) ?? "0.0.0",
+      modVersion: resolveModVersionWithManifest(asString(first.version), manifestHeaders),
       mcVersion: normalizeMcVersion(mcVersionRaw),
       mcVersionRaw,
       description: asString(first.description),
@@ -608,13 +689,26 @@ export function parseModArchive(
     return false;
   });
 
+  const manifestMfText = files["META-INF/MANIFEST.MF"]
+    ? strFromU8(files["META-INF/MANIFEST.MF"])
+    : null;
+  const manifestHeaders = parseJarManifestHeaders(manifestMfText);
+
   // Resolve metadata by loader priority: NeoForge -> Forge -> Fabric -> Quilt -> legacy mcmod.info
   let metadata: ExtractedModMetadata | null = null;
   if (files["META-INF/neoforge.mods.toml"]) {
-    metadata = parseForgeLikeToml(strFromU8(files["META-INF/neoforge.mods.toml"]), "neoforge");
+    metadata = parseForgeLikeToml(
+      strFromU8(files["META-INF/neoforge.mods.toml"]),
+      "neoforge",
+      manifestHeaders,
+    );
   }
   if (!metadata && files["META-INF/mods.toml"]) {
-    metadata = parseForgeLikeToml(strFromU8(files["META-INF/mods.toml"]), "forge");
+    metadata = parseForgeLikeToml(
+      strFromU8(files["META-INF/mods.toml"]),
+      "forge",
+      manifestHeaders,
+    );
   }
   if (!metadata && files["fabric.mod.json"]) {
     metadata = parseFabricJson(strFromU8(files["fabric.mod.json"]));
@@ -623,12 +717,8 @@ export function parseModArchive(
     metadata = parseQuiltJson(strFromU8(files["quilt.mod.json"]));
   }
   if (!metadata && files["mcmod.info"]) {
-    metadata = parseLegacyMcmodInfo(strFromU8(files["mcmod.info"]));
+    metadata = parseLegacyMcmodInfo(strFromU8(files["mcmod.info"]), manifestHeaders);
   }
-
-  const manifestMfText = files["META-INF/MANIFEST.MF"]
-    ? strFromU8(files["META-INF/MANIFEST.MF"])
-    : null;
 
   // Attach icon bytes if we extracted them
   if (metadata?.iconPath) {

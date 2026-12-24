@@ -49,12 +49,12 @@
 | `@mod-l10n/shared` | `packages/shared/src/{enums,schemas,env}.ts` | 枚举（`MOD_LOADERS`, `TASK_STATUSES` 含 `cancelled`, `TASK_MODES` 含 `builtin_extract`, `QUEUE_NAMES`, `ERROR_CODES`, `NON_RETRYABLE_ERROR_CODES`）、API 与队列 Zod 契约、惰性解析 `getEnv()`（含 `USER_DAILY_ENTRY_LIMIT`） |
 | `@mod-l10n/shared` | `packages/shared/src/{quota,merge-compat}.ts` | UTC+8 每日重置窗口计算 `getStartOfDayUtc8()` / `getNextResetAtUtc8()`、`UserQuotaSummary`；浏览器安全的多模组合并兼容性分析 `analyzeClientMergeCompatibility()` |
 | `@mod-l10n/core` | `packages/core/src/archive.ts` | `safeSelectiveUnzip`、`assertSafeEntryPath`、`ArchiveSecurityError` |
-| `@mod-l10n/core` | `packages/core/src/metadata.ts` | `parseModArchive`（多加载器元数据与 `MANIFEST.MF`）、`classifyModArchive`（非模组 6 类精准拦截）、`evaluateExistingTargetTranslation`（有效内置中文检测）、自动判定 `needsAgentFallback` |
+| `@mod-l10n/core` | `packages/core/src/metadata.ts` | `parseModArchive`（多加载器元数据与 `MANIFEST.MF`：`parseJarManifestHeaders` 自动解析 Forge/NeoForge `${file.jarVersion}` / `@VERSION@` 到 `Implementation-Version`，并提供 `isReliableModVersion` 防止占位符版本误触发层 2 去重）、`classifyModArchive`（非模组 6 类精准拦截）、`evaluateExistingTargetTranslation`（有效内置中文检测）、自动判定 `needsAgentFallback`（覆盖 Fabric `META-INF/jars/` 与 Forge/NeoForge `META-INF/jarjar/`） |
 | `@mod-l10n/core` | `packages/core/src/prompt-guard.ts` | `sanitizeUserTranslationNotes`（防提示词注入校验与清洗）、`formatUserNotesDataBlock` |
-| `@mod-l10n/core` | `packages/core/src/lang.ts` | `.json`（兼容 UTF-8 BOM 与尾逗号）与老版 `.lang` (`key=value`) 双向解析与序列化 |
+| `@mod-l10n/core` | `packages/core/src/lang.ts` | `.json`（兼容 UTF-8 BOM、JSONC `//` 与 `/* */` 注释及尾逗号，且不破坏字符串内 URL）与老版 `.lang` (`key=value`，兼容 `\uXXXX` Unicode 转义) 双向解析与序列化 |
 | `@mod-l10n/core` | `packages/core/src/placeholders.ts` | 占位符/颜色码/富文本标签抽取、`shouldSkipTranslation`、`validateTranslationBatch` |
 | `@mod-l10n/core` | `packages/core/src/chunker.ts` | `buildTranslationChunks`（按 Key 两段前缀聚类 + 条数与字符数双上限切块） |
-| `@mod-l10n/core` | `packages/core/src/pack.ts` | `resolvePackFormat`、`generatePackMcmeta`（MC 1.21.9+ / 26.x 用 `min_format`/`max_format`，旧版用 `pack_format`）、`buildResourcePackZip`、`analyzeMergeCompatibility`、`buildMergedResourcePackZip` |
+| `@mod-l10n/core` | `packages/core/src/pack.ts` | `resolvePackFormat`（含 MC 26.1=84 / 26.2=88 / 26.3=97 / 26.4=104 与 `unknown` 按 `.lang` 兜底 1.12.2）、`resolvePackFormatRange`（解析版本范围生成 1.20.2–1.21.8 `supported_formats` 及跨 1.21.9 双协议字段、`max_format: [999, 0]`）、`resolveLangFileName`（1.7–1.10 `zh_CN.lang` / 1.11–1.12.2 小写 `zh_cn.lang` + 小写 namespace / 1.13+ `zh_cn.json`）、`buildResourcePackZip`、`analyzeMergeCompatibility`、`buildMergedResourcePackZip` |
 | `@mod-l10n/db` | `packages/db/src/schema.ts` & `drizzle/0000_init.sql` | Better Auth 4 表 + 6 张业务表（含 `translation_tasks.user_prompt`）、全文/三元组/HNSW 向量索引、部分唯一索引 |
 | `@mod-l10n/db` | `packages/db/src/glossary.ts` & `seed.ts` | `searchGlossaryHybrid`（精确匹配 + FTS/ILIKE + `pgvector` 余弦检索）与 MC 标准译名种子脚本 |
 | `@mod-l10n/storage` | `packages/storage/src/{client,keys}.ts` | `R2StorageClient`、预签名 PUT/GET、对象读写与按时间清理前缀 |

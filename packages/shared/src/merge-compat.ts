@@ -8,6 +8,7 @@ export interface PackMergeItem {
   mcVersion: string;
   loader: ModLoader;
   targetLang?: string;
+  langFormat?: "json" | "lang";
 }
 
 export interface ClientMergeWarning {
@@ -47,15 +48,21 @@ function compareMcDesc(a: string, b: string): number {
   return pb.patch - pa.patch;
 }
 
-function classifyMcFormat(mcVersion: string): { isLegacyLang: boolean; usesMinMax: boolean } {
+function classifyMcFormat(mcVersion: string): {
+  isLegacyLang: boolean;
+  isPre111Lang: boolean;
+  usesMinMax: boolean;
+} {
   const v = parseSemver(mcVersion);
-  if (!v) return { isLegacyLang: false, usesMinMax: false };
-  if (v.major >= 26) return { isLegacyLang: false, usesMinMax: true };
-  if (v.major === 1 && v.minor <= 12) return { isLegacyLang: true, usesMinMax: false };
-  if (v.major === 1 && (v.minor > 21 || (v.minor === 21 && v.patch >= 9))) {
-    return { isLegacyLang: false, usesMinMax: true };
+  if (!v) return { isLegacyLang: false, isPre111Lang: false, usesMinMax: false };
+  if (v.major >= 26) return { isLegacyLang: false, isPre111Lang: false, usesMinMax: true };
+  if (v.major === 1 && v.minor <= 12) {
+    return { isLegacyLang: true, isPre111Lang: v.minor <= 10, usesMinMax: false };
   }
-  return { isLegacyLang: false, usesMinMax: false };
+  if (v.major === 1 && (v.minor > 21 || (v.minor === 21 && v.patch >= 9))) {
+    return { isLegacyLang: false, isPre111Lang: false, usesMinMax: true };
+  }
+  return { isLegacyLang: false, isPre111Lang: false, usesMinMax: false };
 }
 
 /**
@@ -70,17 +77,27 @@ export function analyzeClientMergeCompatibility(
   const langSet = new Set<string>();
   const modCounts = new Map<string, number>();
   const legacyFlags = new Set<boolean>();
+  const legacyCasingBuckets = new Set<"pre111" | "111_112">();
   const minMaxFlags = new Set<boolean>();
+  let legacyLangCount = 0;
 
   for (const item of items) {
     if (item.loader && item.loader !== "unknown") {
       loaderSet.add(item.loader);
     }
     const mc = item.mcVersion.trim();
-    if (mc && mc.toLowerCase() !== "unknown") {
+    const hasKnownMc = Boolean(mc && mc.toLowerCase() !== "unknown");
+    const fmt = classifyMcFormat(mc);
+    const isLegacy = item.langFormat ? item.langFormat === "lang" : fmt.isLegacyLang;
+    if (hasKnownMc || item.langFormat) {
+      legacyFlags.add(isLegacy);
+    }
+    if (isLegacy) {
+      legacyLangCount += 1;
+      legacyCasingBuckets.add(hasKnownMc && fmt.isPre111Lang ? "pre111" : "111_112");
+    }
+    if (hasKnownMc) {
       mcSet.add(mc);
-      const fmt = classifyMcFormat(mc);
-      legacyFlags.add(fmt.isLegacyLang);
       minMaxFlags.add(fmt.usesMinMax);
     }
     langSet.add((item.targetLang ?? "zh_cn").toLowerCase());
@@ -108,6 +125,14 @@ export function analyzeClientMergeCompatibility(
       title: "旧版与新版语言格式不兼容",
       detail:
         "同时选择了 1.12.2 及以下（.lang 格式）与 1.13+（.json 格式）模组，合并包只能按所选目标版本生成一种格式。",
+    });
+  } else if (legacyCasingBuckets.size > 1) {
+    warnings.push({
+      code: "format_mismatch",
+      severity: "warning",
+      title: "旧版语言文件名大小写规则不同",
+      detail:
+        "MC 1.7–1.10 使用 zh_CN.lang，而 1.11–1.12.2 要求全小写 zh_cn.lang，请在下方选择你实际游玩的目标 MC 版本。",
     });
   } else if (minMaxFlags.size > 1) {
     warnings.push({
@@ -147,11 +172,14 @@ export function analyzeClientMergeCompatibility(
     });
   }
 
+  const preferLegacyDefault = items.length > 0 && legacyLangCount === items.length;
+
   return {
     warnings,
     distinctLoaders,
     distinctMcVersions,
-    recommendedMcVersion: distinctMcVersions[0] ?? "1.21.1",
+    recommendedMcVersion:
+      distinctMcVersions[0] ?? (preferLegacyDefault ? "1.12.2" : "1.21.1"),
     canMerge: items.length >= 2,
   };
 }

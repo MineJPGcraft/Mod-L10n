@@ -130,7 +130,7 @@ export function safeSelectiveUnzip(
         const normalized = file.name.replace(/\\/g, "/");
         entryNames.push(normalized);
 
-        if (/^META-INF\/jars\/.+\.jar$/i.test(normalized)) {
+        if (/^META-INF\/(?:jars|jarjar)\/.+\.jar$/i.test(normalized)) {
           nestedJars.push(normalized);
         } else if (
           /(?:patchouli_books|guidebook|book|kubejs|ftbquests)\/.+\.(?:json|snbt|txt|md)$/i.test(

@@ -20,6 +20,7 @@ export interface StoredLangBundle {
   modName: string;
   modVersion: string;
   mcVersion: string;
+  mcVersionRaw?: string | null;
   targetLang: string;
   langFormat: LangFormat;
   sourceNamespaces: Record<string, Record<string, string>>;
@@ -38,6 +39,7 @@ export async function finalizeTranslationArtifact(params: {
   modName: string;
   modVersion: string;
   mcVersion: string;
+  mcVersionRaw?: string | null;
   targetLang: string;
   langFormat: LangFormat;
   iconBytes: Uint8Array | null;
@@ -75,6 +77,7 @@ export async function finalizeTranslationArtifact(params: {
     modName: params.modName,
     modVersion: params.modVersion,
     mcVersion: params.mcVersion,
+    mcVersionRaw: params.mcVersionRaw ?? null,
     targetLang: params.targetLang,
     langFormat: params.langFormat,
     sourceNamespaces: params.result.sourceNamespaces,
@@ -85,6 +88,7 @@ export async function finalizeTranslationArtifact(params: {
     modName: params.modName,
     modVersion: params.modVersion,
     mcVersion: params.mcVersion,
+    mcVersionRaw: params.mcVersionRaw ?? null,
     targetLang: params.targetLang,
     namespaces: params.result.namespaces,
     langFormat: params.langFormat,

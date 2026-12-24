@@ -51,6 +51,7 @@ export async function POST(request: Request) {
       modVersion: modVersions.modVersion,
       mcVersion: modVersions.mcVersion,
       loader: modVersions.loader,
+      langFormat: modVersions.langFormat,
     })
     .from(translationArtifacts)
     .innerJoin(modVersions, eq(translationArtifacts.modVersionId, modVersions.id))
@@ -100,6 +101,7 @@ export async function POST(request: Request) {
       mcVersion: r.mcVersion,
       loader: r.loader,
       targetLang: r.targetLang,
+      langFormat: r.langFormat === "lang" ? "lang" : "json",
     })),
   );
 
@@ -124,6 +126,7 @@ export async function POST(request: Request) {
             modVersion: row.modVersion,
             mcVersion: row.mcVersion,
             loader: row.loader,
+            langFormat: row.langFormat === "lang" ? "lang" : "json",
             namespaces: bundle.namespaces,
           } satisfies MergedModSource;
         }),

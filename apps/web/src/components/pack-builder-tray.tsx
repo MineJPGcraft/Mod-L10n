@@ -13,6 +13,22 @@ import {
 import { analyzeClientMergeCompatibility, LOADER_LABELS } from "@mod-l10n/shared";
 import { usePackBuilder } from "./pack-builder-context";
 
+const PRESET_MC_VERSIONS = [
+  "26.4",
+  "26.1",
+  "1.21.11",
+  "1.21.10",
+  "1.21.4",
+  "1.21.1",
+  "1.20.4",
+  "1.20.1",
+  "1.19.2",
+  "1.18.2",
+  "1.16.5",
+  "1.12.2",
+  "1.7.10",
+];
+
 export function PackBuilderTray() {
   const { items, removeItem, clearItems } = usePackBuilder();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -28,16 +44,21 @@ export function PackBuilderTray() {
 
   const compat = useMemo(() => analyzeClientMergeCompatibility(items), [items]);
 
+  const mcOptions = useMemo(() => {
+    const merged = new Set<string>([
+      ...compat.distinctMcVersions,
+      compat.recommendedMcVersion,
+      ...PRESET_MC_VERSIONS,
+    ]);
+    return [...merged];
+  }, [compat.distinctMcVersions, compat.recommendedMcVersion]);
+
   // Keep targetMcVersion synced to recommended version when options change
   useEffect(() => {
-    if (
-      !targetMcVersion ||
-      (compat.distinctMcVersions.length > 0 &&
-        !compat.distinctMcVersions.includes(targetMcVersion))
-    ) {
+    if (!targetMcVersion || !mcOptions.includes(targetMcVersion)) {
       setTargetMcVersion(compat.recommendedMcVersion);
     }
-  }, [compat.recommendedMcVersion, compat.distinctMcVersions, targetMcVersion]);
+  }, [compat.recommendedMcVersion, mcOptions, targetMcVersion]);
 
   if (items.length === 0) {
     return null;
@@ -102,10 +123,6 @@ export function PackBuilderTray() {
   };
 
   const hasWarnings = compat.warnings.length > 0;
-  const mcOptions =
-    compat.distinctMcVersions.length > 0
-      ? compat.distinctMcVersions
-      : [compat.recommendedMcVersion];
 
   return (
     <>

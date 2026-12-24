@@ -5,6 +5,8 @@ export interface PackMcmetaResult {
   packMcmetaJson: string;
   usesMinMaxFormat: boolean;
   packFormat: number;
+  minFormat: number;
+  maxFormat: number;
   recommendedLangFormat: LangFormat;
 }
 
@@ -13,6 +15,9 @@ interface ParsedSemver {
   minor: number;
   patch: number;
 }
+
+/** Generous forward-compatible ceiling for pure language resource packs in MC 1.21.9+ / 26.x+ */
+const MODERN_MAX_PACK_FORMAT = 999;
 
 function parseMcSemver(mcVersion: string): ParsedSemver | null {
   const m = mcVersion.match(/(\d+)\.(\d+)(?:\.(\d+))?/);
@@ -24,93 +29,377 @@ function parseMcSemver(mcVersion: string): ParsedSemver | null {
   };
 }
 
+function compareSemver(a: ParsedSemver, b: ParsedSemver): number {
+  if (a.major !== b.major) return a.major - b.major;
+  if (a.minor !== b.minor) return a.minor - b.minor;
+  return a.patch - b.patch;
+}
+
 /**
  * Maps a Minecraft version string to the corresponding resource pack format number
  * and determines whether MC 1.21.9+ / 26.x `min_format` / `max_format` syntax applies.
+ *
+ * When `mcVersion` cannot be parsed (e.g. "unknown"), falls back to 1.12.2 (`pack_format: 3`)
+ * if `fallbackLangFormat === "lang"`, or 1.21.1 (`pack_format: 34`) otherwise.
  */
-export function resolvePackFormat(mcVersion: string): {
+export function resolvePackFormat(
+  mcVersion: string,
+  fallbackLangFormat?: LangFormat,
+): {
   format: number;
   usesMinMaxFormat: boolean;
   recommendedLangFormat: LangFormat;
+  isUnknownVersion: boolean;
 } {
   const v = parseMcSemver(mcVersion);
   if (!v) {
-    // Default modern 1.21.1+ resource pack
-    return { format: 34, usesMinMaxFormat: false, recommendedLangFormat: "json" };
+    if (fallbackLangFormat === "lang") {
+      // Legacy mod without declared mcversion (typically 1.12.2) -> pack_format 3 + lowercase zh_cn.lang
+      return {
+        format: 3,
+        usesMinMaxFormat: false,
+        recommendedLangFormat: "lang",
+        isUnknownVersion: true,
+      };
+    }
+    return {
+      format: 34,
+      usesMinMaxFormat: false,
+      recommendedLangFormat: "json",
+      isUnknownVersion: true,
+    };
   }
 
   // Year-based Minecraft versioning (26.x+) introduced after 1.21.11
   if (v.major >= 26) {
-    return { format: 84, usesMinMaxFormat: true, recommendedLangFormat: "json" };
+    if (v.major === 26) {
+      if (v.minor >= 4) return { format: 104, usesMinMaxFormat: true, recommendedLangFormat: "json", isUnknownVersion: false };
+      if (v.minor === 3) return { format: 97, usesMinMaxFormat: true, recommendedLangFormat: "json", isUnknownVersion: false };
+      if (v.minor === 2) return { format: 88, usesMinMaxFormat: true, recommendedLangFormat: "json", isUnknownVersion: false };
+      return { format: 84, usesMinMaxFormat: true, recommendedLangFormat: "json", isUnknownVersion: false };
+    }
+    return { format: 104, usesMinMaxFormat: true, recommendedLangFormat: "json", isUnknownVersion: false };
   }
 
   if (v.major === 1) {
     if (v.minor > 21 || (v.minor === 21 && v.patch >= 9)) {
-      const format = v.patch >= 11 ? 75 : 69;
-      return { format, usesMinMaxFormat: true, recommendedLangFormat: "json" };
+      const format = v.minor > 21 || v.patch >= 11 ? 75 : 69;
+      return { format, usesMinMaxFormat: true, recommendedLangFormat: "json", isUnknownVersion: false };
     }
     if (v.minor === 21) {
-      if (v.patch >= 7) return { format: 64, usesMinMaxFormat: false, recommendedLangFormat: "json" };
-      if (v.patch === 6) return { format: 63, usesMinMaxFormat: false, recommendedLangFormat: "json" };
-      if (v.patch === 5) return { format: 55, usesMinMaxFormat: false, recommendedLangFormat: "json" };
-      if (v.patch === 4) return { format: 46, usesMinMaxFormat: false, recommendedLangFormat: "json" };
-      if (v.patch >= 2) return { format: 42, usesMinMaxFormat: false, recommendedLangFormat: "json" };
-      return { format: 34, usesMinMaxFormat: false, recommendedLangFormat: "json" };
+      if (v.patch >= 7) return { format: 64, usesMinMaxFormat: false, recommendedLangFormat: "json", isUnknownVersion: false };
+      if (v.patch === 6) return { format: 63, usesMinMaxFormat: false, recommendedLangFormat: "json", isUnknownVersion: false };
+      if (v.patch === 5) return { format: 55, usesMinMaxFormat: false, recommendedLangFormat: "json", isUnknownVersion: false };
+      if (v.patch === 4) return { format: 46, usesMinMaxFormat: false, recommendedLangFormat: "json", isUnknownVersion: false };
+      if (v.patch >= 2) return { format: 42, usesMinMaxFormat: false, recommendedLangFormat: "json", isUnknownVersion: false };
+      return { format: 34, usesMinMaxFormat: false, recommendedLangFormat: "json", isUnknownVersion: false };
     }
     if (v.minor === 20) {
-      if (v.patch >= 5) return { format: 32, usesMinMaxFormat: false, recommendedLangFormat: "json" };
-      if (v.patch >= 3) return { format: 22, usesMinMaxFormat: false, recommendedLangFormat: "json" };
-      if (v.patch === 2) return { format: 18, usesMinMaxFormat: false, recommendedLangFormat: "json" };
-      return { format: 15, usesMinMaxFormat: false, recommendedLangFormat: "json" };
+      if (v.patch >= 5) return { format: 32, usesMinMaxFormat: false, recommendedLangFormat: "json", isUnknownVersion: false };
+      if (v.patch >= 3) return { format: 22, usesMinMaxFormat: false, recommendedLangFormat: "json", isUnknownVersion: false };
+      if (v.patch === 2) return { format: 18, usesMinMaxFormat: false, recommendedLangFormat: "json", isUnknownVersion: false };
+      return { format: 15, usesMinMaxFormat: false, recommendedLangFormat: "json", isUnknownVersion: false };
     }
     if (v.minor === 19) {
-      if (v.patch >= 4) return { format: 13, usesMinMaxFormat: false, recommendedLangFormat: "json" };
-      if (v.patch === 3) return { format: 12, usesMinMaxFormat: false, recommendedLangFormat: "json" };
-      return { format: 9, usesMinMaxFormat: false, recommendedLangFormat: "json" };
+      if (v.patch >= 4) return { format: 13, usesMinMaxFormat: false, recommendedLangFormat: "json", isUnknownVersion: false };
+      if (v.patch === 3) return { format: 12, usesMinMaxFormat: false, recommendedLangFormat: "json", isUnknownVersion: false };
+      return { format: 9, usesMinMaxFormat: false, recommendedLangFormat: "json", isUnknownVersion: false };
     }
-    if (v.minor === 18) return { format: 8, usesMinMaxFormat: false, recommendedLangFormat: "json" };
-    if (v.minor === 17) return { format: 7, usesMinMaxFormat: false, recommendedLangFormat: "json" };
+    if (v.minor === 18) return { format: 8, usesMinMaxFormat: false, recommendedLangFormat: "json", isUnknownVersion: false };
+    if (v.minor === 17) return { format: 7, usesMinMaxFormat: false, recommendedLangFormat: "json", isUnknownVersion: false };
     if (v.minor === 16) {
-      return { format: v.patch >= 2 ? 6 : 5, usesMinMaxFormat: false, recommendedLangFormat: "json" };
+      return { format: v.patch >= 2 ? 6 : 5, usesMinMaxFormat: false, recommendedLangFormat: "json", isUnknownVersion: false };
     }
-    if (v.minor === 15) return { format: 5, usesMinMaxFormat: false, recommendedLangFormat: "json" };
-    if (v.minor >= 13) return { format: 4, usesMinMaxFormat: false, recommendedLangFormat: "json" };
-    if (v.minor >= 11) return { format: 3, usesMinMaxFormat: false, recommendedLangFormat: "lang" };
-    if (v.minor >= 9) return { format: 2, usesMinMaxFormat: false, recommendedLangFormat: "lang" };
-    return { format: 1, usesMinMaxFormat: false, recommendedLangFormat: "lang" };
+    if (v.minor === 15) return { format: 5, usesMinMaxFormat: false, recommendedLangFormat: "json", isUnknownVersion: false };
+    if (v.minor >= 13) return { format: 4, usesMinMaxFormat: false, recommendedLangFormat: "json", isUnknownVersion: false };
+    if (v.minor >= 11) return { format: 3, usesMinMaxFormat: false, recommendedLangFormat: "lang", isUnknownVersion: false };
+    if (v.minor >= 9) return { format: 2, usesMinMaxFormat: false, recommendedLangFormat: "lang", isUnknownVersion: false };
+    return { format: 1, usesMinMaxFormat: false, recommendedLangFormat: "lang", isUnknownVersion: false };
   }
 
-  return { format: 34, usesMinMaxFormat: false, recommendedLangFormat: "json" };
+  return { format: 34, usesMinMaxFormat: false, recommendedLangFormat: "json", isUnknownVersion: false };
+}
+
+/**
+ * Resolves the highest pack_format strictly below an exclusive upper bound MC version
+ * (e.g. `<1.22` or `[1.21.1,1.22)` -> covers all 1.21.x up to 75; `<1.21` -> 1.20.6 = 32).
+ */
+function resolveExclusiveUpperFormat(upperVer: string): number {
+  const v = parseMcSemver(upperVer);
+  if (!v) return MODERN_MAX_PACK_FORMAT;
+  if (v.major >= 26) {
+    if (v.major === 26 && v.minor <= 1) return 75; // <26.1 -> 1.21.11
+    return Math.max(resolvePackFormat(upperVer).format - 1, 75);
+  }
+  if (v.major === 1) {
+    if (v.minor >= 22) return 75; // <1.22 -> all 1.21.x (up to 1.21.11 = 75)
+    if (v.minor === 21 && v.patch === 0) return 32; // <1.21 -> 1.20.5/1.20.6
+    if (v.minor === 20 && v.patch === 0) return 13; // <1.20 -> 1.19.4
+    if (v.minor === 19 && v.patch === 0) return 8; // <1.19 -> 1.18.2
+    if (v.minor === 18 && v.patch === 0) return 7; // <1.18 -> 1.17.1
+    if (v.minor === 17 && v.patch === 0) return 6; // <1.17 -> 1.16.5
+    if (v.minor === 13 && v.patch === 0) return 3; // <1.13 -> 1.12.2
+    const exact = resolvePackFormat(upperVer).format;
+    return Math.max(1, exact - 1);
+  }
+  return MODERN_MAX_PACK_FORMAT;
+}
+
+/**
+ * Resolves the highest pack_format within the same minor line (e.g. `1.21.x` or `~1.21.1`).
+ */
+function resolveWildcardUpperFormat(baseVer: string): number {
+  const v = parseMcSemver(baseVer);
+  if (!v) return MODERN_MAX_PACK_FORMAT;
+  if (v.major >= 26) return MODERN_MAX_PACK_FORMAT;
+  if (v.major === 1) {
+    if (v.minor >= 21) return 75;
+    if (v.minor === 20) return 32;
+    if (v.minor === 19) return 13;
+    if (v.minor === 18) return 8;
+    if (v.minor === 17) return 7;
+    if (v.minor === 16) return 6;
+    if (v.minor === 12) return 3;
+  }
+  return resolvePackFormat(baseVer).format;
+}
+
+/**
+ * Computes `[minFormat, maxFormat]` from a mod's primary `mcVersion` and optional raw
+ * Maven/SemVer range string (e.g. `[1.20.1,1.21.4]`, `[1.21.1,1.22)`, `>=1.20.4 <=1.21.4`, `~1.21.1`).
+ */
+export function resolvePackFormatRange(params: {
+  mcVersion: string;
+  mcVersionRaw?: string | null;
+  langFormat?: LangFormat;
+}): {
+  packFormat: number;
+  minFormat: number;
+  maxFormat: number;
+  usesMinMaxFormat: boolean;
+  recommendedLangFormat: LangFormat;
+} {
+  const base = resolvePackFormat(params.mcVersion, params.langFormat);
+
+  // Unknown MC version with modern .json -> span 1.20.2 through modern versions cleanly
+  if (base.isUnknownVersion) {
+    if (base.recommendedLangFormat === "lang") {
+      return {
+        packFormat: 3,
+        minFormat: 3,
+        maxFormat: 3,
+        usesMinMaxFormat: false,
+        recommendedLangFormat: "lang",
+      };
+    }
+    return {
+      packFormat: 34,
+      minFormat: 18,
+      maxFormat: MODERN_MAX_PACK_FORMAT,
+      usesMinMaxFormat: true,
+      recommendedLangFormat: "json",
+    };
+  }
+
+  let minFormat = base.format;
+  let maxFormat = base.usesMinMaxFormat ? MODERN_MAX_PACK_FORMAT : base.format;
+  const raw = params.mcVersionRaw?.trim();
+
+  if (raw) {
+    // 1. Maven range syntax: [low,high], [low,high), [low,)
+    const mavenMatch = raw.match(
+      /^([[(])\s*(\d+\.\d+(?:\.\d+)?)?\s*,\s*(\d+\.\d+(?:\.\d+)?)?\s*([\])])$/,
+    );
+    if (mavenMatch) {
+      const lowVer = mavenMatch[2];
+      const highVer = mavenMatch[3];
+      const closeBracket = mavenMatch[4];
+      if (lowVer) {
+        minFormat = resolvePackFormat(lowVer, params.langFormat).format;
+      }
+      if (highVer) {
+        maxFormat =
+          closeBracket === "]"
+            ? resolvePackFormat(highVer, params.langFormat).format
+            : resolveExclusiveUpperFormat(highVer);
+      } else {
+        // Open upper bound like [1.21.1,)
+        maxFormat = minFormat >= 18 ? MODERN_MAX_PACK_FORMAT : Math.max(minFormat, 17);
+      }
+    } else {
+      // 2. SemVer / Fabric / Quilt syntax: ">=1.20.1 <1.21.5", ">=1.21.1", "~1.21.1", "1.21.x", "1.20.4 1.21.1"
+      const ltExclusive = raw.match(/(?:^|[\s,])<\s*(\d+\.\d+(?:\.\d+)?)/);
+      const lteInclusive = raw.match(/(?:^|[\s,])<=\s*(\d+\.\d+(?:\.\d+)?)/);
+      const gteLower = raw.match(/(?:^|[\s,])>=\s*(\d+\.\d+(?:\.\d+)?)/);
+      const hasWildcard = /[~^]|\.\s*[xX*]/.test(raw);
+
+      if (gteLower?.[1]) {
+        minFormat = resolvePackFormat(gteLower[1], params.langFormat).format;
+      }
+
+      if (lteInclusive?.[1]) {
+        maxFormat = resolvePackFormat(lteInclusive[1], params.langFormat).format;
+      } else if (ltExclusive?.[1]) {
+        maxFormat = resolveExclusiveUpperFormat(ltExclusive[1]);
+      } else if (gteLower?.[1]) {
+        maxFormat = minFormat >= 18 ? MODERN_MAX_PACK_FORMAT : Math.max(minFormat, 17);
+      } else if (hasWildcard) {
+        maxFormat = resolveWildcardUpperFormat(params.mcVersion);
+      } else {
+        // Space/comma-separated list of explicit versions like "1.20.4 1.21.1"
+        const allVers = [...raw.matchAll(/\b(\d+\.\d+(?:\.\d+)?)\b/g)]
+          .map((m) => m[1]!)
+          .map((s) => ({ str: s, parsed: parseMcSemver(s)! }))
+          .filter((item) => Boolean(item.parsed))
+          .sort((a, b) => compareSemver(a.parsed, b.parsed));
+        if (allVers.length >= 2) {
+          minFormat = resolvePackFormat(allVers[0]!.str, params.langFormat).format;
+          maxFormat = resolvePackFormat(allVers[allVers.length - 1]!.str, params.langFormat).format;
+        }
+      }
+    }
+  }
+
+  if (maxFormat < minFormat) {
+    maxFormat = minFormat;
+  }
+
+  // Modern 1.21.9+ / 26.x+ packs always allow forward-compatible minor/major language pack loading
+  if (minFormat >= 65 && maxFormat < MODERN_MAX_PACK_FORMAT) {
+    maxFormat = Math.max(maxFormat, MODERN_MAX_PACK_FORMAT);
+  }
+
+  const usesMinMaxFormat = maxFormat >= 65;
+  const packFormat = Math.min(Math.max(base.format, minFormat), maxFormat);
+
+  return {
+    packFormat,
+    minFormat,
+    maxFormat,
+    usesMinMaxFormat,
+    recommendedLangFormat: base.recommendedLangFormat,
+  };
+}
+
+/**
+ * Resolves the exact Minecraft language filename for the given target language,
+ * format (`.json` vs `.lang`), and `pack_format`:
+ * - MC 1.7–1.10 (`packFormat <= 2`, `.lang`): mixed-case country code (`zh_CN.lang`)
+ * - MC 1.11–1.12.2 (`packFormat === 3`, `.lang`): strictly lowercase (`zh_cn.lang`)
+ * - MC 1.13+ (`.json`): strictly lowercase (`zh_cn.json`)
+ */
+export function resolveLangFileName(
+  targetLang: string,
+  langFormat: LangFormat,
+  packFormat: number,
+): string {
+  const normalized = targetLang.trim().toLowerCase() || "zh_cn";
+  if (langFormat === "json") {
+    return `${normalized}.json`;
+  }
+  if (packFormat <= 2) {
+    const parts = normalized.split("_");
+    if (parts.length === 2 && parts[0] && parts[1]) {
+      return `${parts[0]}_${parts[1].toUpperCase()}.lang`;
+    }
+    return `${normalized}.lang`;
+  }
+  // MC 1.11+ (pack_format >= 3) requires strictly lowercase resource pack filenames
+  return `${normalized}.lang`;
+}
+
+/**
+ * Normalizes a resource pack namespace path segment.
+ * MC 1.11+ (`packFormat >= 3`) requires all-lowercase ResourceLocation namespaces.
+ */
+export function normalizePackNamespace(namespace: string, packFormat: number): string {
+  const cleaned = namespace.replace(/[^a-zA-Z0-9_.-]/g, "_");
+  return packFormat >= 3 ? cleaned.toLowerCase() : cleaned;
+}
+
+function buildPackMcmetaObject(params: {
+  description: string;
+  packFormat: number;
+  minFormat: number;
+  maxFormat: number;
+}): Record<string, unknown> {
+  const { description, packFormat, minFormat, maxFormat } = params;
+
+  // Case 1: Strictly MC 1.21.9+ / 26.x+ (minFormat >= 65)
+  // Per Mojang 1.21.9+ spec, omit legacy supported_formats and emit min_format / max_format
+  if (minFormat >= 65) {
+    return {
+      min_format: [minFormat, 0],
+      max_format: [Math.max(maxFormat, MODERN_MAX_PACK_FORMAT), 0],
+      description,
+    };
+  }
+
+  // Case 2: Spans across pre-1.21.9 (<65) and 1.21.9+ (>=65) -> emit dual legacy + modern fields
+  if (maxFormat >= 65) {
+    const resolvedMax = Math.max(maxFormat, MODERN_MAX_PACK_FORMAT);
+    return {
+      pack_format: packFormat,
+      supported_formats: {
+        min_inclusive: minFormat,
+        max_inclusive: resolvedMax,
+      },
+      min_format: [minFormat, 0],
+      max_format: [resolvedMax, 0],
+      description,
+    };
+  }
+
+  // Case 3: Legacy/1.20.2–1.21.8 range (supported_formats supported by 1.20.2+ clients, ignored by <=1.20.1)
+  if (maxFormat > minFormat && maxFormat >= 18) {
+    return {
+      pack_format: packFormat,
+      supported_formats: {
+        min_inclusive: minFormat,
+        max_inclusive: maxFormat,
+      },
+      description,
+    };
+  }
+
+  // Case 4: Single exact legacy pack_format (1.7–1.21.8 single version)
+  return {
+    pack_format: packFormat,
+    description,
+  };
 }
 
 export function generatePackMcmeta(params: {
   modName: string;
   modVersion: string;
   mcVersion: string;
+  mcVersionRaw?: string | null;
   targetLang?: string;
+  langFormat?: LangFormat;
 }): PackMcmetaResult {
-  const { format, usesMinMaxFormat, recommendedLangFormat } = resolvePackFormat(
-    params.mcVersion,
-  );
-  const langLabel = (params.targetLang ?? "zh_cn").toLowerCase() === "zh_cn" ? "简体中文" : params.targetLang;
+  const range = resolvePackFormatRange({
+    mcVersion: params.mcVersion,
+    mcVersionRaw: params.mcVersionRaw,
+    langFormat: params.langFormat,
+  });
+  const langLabel =
+    (params.targetLang ?? "zh_cn").toLowerCase() === "zh_cn" ? "简体中文" : params.targetLang;
   const description = `${params.modName} v${params.modVersion} ${langLabel}汉化资源包 (由 MCJPG Mod-L10n 构建)`;
 
-  const packObj: Record<string, unknown> = usesMinMaxFormat
-    ? {
-        min_format: [format, 0],
-        max_format: [Math.max(format, 99), 0],
-        description,
-      }
-    : {
-        pack_format: format,
-        description,
-      };
+  const packObj = buildPackMcmetaObject({
+    description,
+    packFormat: range.packFormat,
+    minFormat: range.minFormat,
+    maxFormat: range.maxFormat,
+  });
 
   return {
     packMcmetaJson: `${JSON.stringify({ pack: packObj }, null, 2)}\n`,
-    usesMinMaxFormat,
-    packFormat: format,
-    recommendedLangFormat,
+    usesMinMaxFormat: range.usesMinMaxFormat,
+    packFormat: range.packFormat,
+    minFormat: range.minFormat,
+    maxFormat: range.maxFormat,
+    recommendedLangFormat: range.recommendedLangFormat,
   };
 }
 
@@ -118,6 +407,7 @@ export interface BuildResourcePackInput {
   modName: string;
   modVersion: string;
   mcVersion: string;
+  mcVersionRaw?: string | null;
   targetLang?: string;
   /** Map of namespace -> translated key/value entries */
   namespaces: Record<string, Record<string, string>>;
@@ -141,13 +431,13 @@ export function buildResourcePackZip(input: BuildResourcePackInput): {
     modName: input.modName,
     modVersion: input.modVersion,
     mcVersion: input.mcVersion,
+    mcVersionRaw: input.mcVersionRaw,
     targetLang,
+    langFormat: input.langFormat,
   });
 
   const format = input.langFormat ?? mcmeta.recommendedLangFormat;
-  const fileExt = format === "lang" ? "lang" : "json";
-  const langFileName =
-    format === "lang" && targetLang === "zh_cn" ? "zh_CN.lang" : `${targetLang}.${fileExt}`;
+  const langFileName = resolveLangFileName(targetLang, format, mcmeta.packFormat);
 
   const zipEntries: Zippable = {
     "pack.mcmeta": strToU8(mcmeta.packMcmetaJson),
@@ -158,7 +448,7 @@ export function buildResourcePackZip(input: BuildResourcePackInput): {
   }
 
   for (const [namespace, entries] of Object.entries(input.namespaces)) {
-    const safeNs = namespace.replace(/[^a-z0-9_.-]/gi, "_");
+    const safeNs = normalizePackNamespace(namespace, mcmeta.packFormat);
     const serialized = serializeLangFile(entries, format);
     zipEntries[`assets/${safeNs}/lang/${langFileName}`] = strToU8(serialized);
   }
@@ -180,6 +470,7 @@ export interface MergeCandidateMeta {
   mcVersion: string;
   loader: string;
   targetLang?: string;
+  langFormat?: LangFormat;
 }
 
 export interface MergeWarning {
@@ -230,6 +521,8 @@ export function analyzeMergeCompatibility(
   const modIdCounts = new Map<string, string[]>();
   const langFormats = new Set<LangFormat>();
   const usesMinMaxSet = new Set<boolean>();
+  const legacyCasingBuckets = new Set<"pre111" | "111_112">();
+  let langCount = 0;
 
   for (const item of items) {
     const loader = item.loader.toLowerCase();
@@ -237,12 +530,19 @@ export function analyzeMergeCompatibility(
       loaderSet.add(loader);
     }
     const mc = item.mcVersion.trim();
+    const resolved = resolvePackFormat(mc, item.langFormat);
+    const effectiveLangFmt = item.langFormat ?? resolved.recommendedLangFormat;
+    langFormats.add(effectiveLangFmt);
+    if (effectiveLangFmt === "lang") {
+      langCount += 1;
+      legacyCasingBuckets.add(resolved.format <= 2 ? "pre111" : "111_112");
+    }
+
     if (mc && mc.toLowerCase() !== "unknown") {
       mcVersionSet.add(mc);
-      const resolved = resolvePackFormat(mc);
-      langFormats.add(resolved.recommendedLangFormat);
       usesMinMaxSet.add(resolved.usesMinMaxFormat);
     }
+
     const lang = (item.targetLang ?? "zh_cn").toLowerCase();
     langSet.add(lang);
 
@@ -271,6 +571,14 @@ export function analyzeMergeCompatibility(
       title: "跨大版本语言格式不兼容",
       detail:
         "同时选择了旧版（1.12.2 及以下 .lang 格式）与新版（1.13+ .json 格式）模组，合并包只能按目标版本生成一种格式，旧/新版词条可能无法同时生效。",
+    });
+  } else if (legacyCasingBuckets.size > 1) {
+    warnings.push({
+      code: "format_mismatch",
+      severity: "warning",
+      title: "旧版语言文件名大小写规则不同",
+      detail:
+        "1.7–1.10 使用 zh_CN.lang，而 1.11–1.12.2 要求全小写 zh_cn.lang，请在下方确认目标 MC 版本与实际游戏一致。",
     });
   } else if (usesMinMaxSet.size > 1) {
     warnings.push({
@@ -311,8 +619,13 @@ export function analyzeMergeCompatibility(
     });
   }
 
-  const recommendedMcVersion = distinctMcVersions[0] ?? "1.21.1";
-  const recommendedLangFormat = resolvePackFormat(recommendedMcVersion).recommendedLangFormat;
+  const preferLegacyDefault = items.length > 0 && langCount === items.length;
+  const recommendedMcVersion =
+    distinctMcVersions[0] ?? (preferLegacyDefault ? "1.12.2" : "1.21.1");
+  const recommendedLangFormat = resolvePackFormat(
+    recommendedMcVersion,
+    preferLegacyDefault ? "lang" : "json",
+  ).recommendedLangFormat;
 
   return {
     warnings,
@@ -330,6 +643,7 @@ export interface MergedModSource {
   modVersion: string;
   mcVersion: string;
   loader: string;
+  langFormat?: LangFormat;
   namespaces: Record<string, Record<string, string>>;
 }
 
@@ -353,20 +667,45 @@ export function buildMergedResourcePackZip(input: BuildMergedResourcePackInput):
   namespaceCount: number;
 } {
   const targetLang = (input.targetLang ?? "zh_cn").toLowerCase();
-  const { format, usesMinMaxFormat, recommendedLangFormat } = resolvePackFormat(
-    input.mcVersion,
-  );
-  const langFormat = input.langFormat ?? recommendedLangFormat;
-  const fileExt = langFormat === "lang" ? "lang" : "json";
-  const langFileName =
-    langFormat === "lang" && targetLang === "zh_cn" ? "zh_CN.lang" : `${targetLang}.${fileExt}`;
+  const allModsLegacy =
+    input.mods.length > 0 && input.mods.every((m) => m.langFormat === "lang");
+  const fallbackLangFormat: LangFormat | undefined =
+    input.langFormat ?? (allModsLegacy ? "lang" : undefined);
+
+  const range = resolvePackFormatRange({
+    mcVersion: input.mcVersion,
+    langFormat: fallbackLangFormat,
+  });
+
+  // If merging multiple compatible MC 1.20.2+ mods, widen supported_formats across the selected JSON mods
+  let minFormat = range.minFormat;
+  let maxFormat = range.maxFormat;
+  const langFormat = input.langFormat ?? range.recommendedLangFormat;
+  if (langFormat === "json") {
+    for (const mod of input.mods) {
+      const modFmt = resolvePackFormat(mod.mcVersion, mod.langFormat);
+      if (!modFmt.isUnknownVersion && modFmt.recommendedLangFormat === "json") {
+        if (modFmt.format >= 15 && modFmt.format < minFormat && minFormat >= 18) {
+          minFormat = modFmt.format;
+        }
+        if (modFmt.format > maxFormat) {
+          maxFormat = modFmt.format;
+        }
+      }
+    }
+    if (maxFormat >= 65) {
+      maxFormat = Math.max(maxFormat, MODERN_MAX_PACK_FORMAT);
+    }
+  }
+
+  const langFileName = resolveLangFileName(targetLang, langFormat, range.packFormat);
 
   const mergedNamespaces: Record<string, Record<string, string>> = {};
   let overwrittenKeyCount = 0;
 
   for (const mod of input.mods) {
     for (const [rawNs, entries] of Object.entries(mod.namespaces)) {
-      const safeNs = rawNs.replace(/[^a-z0-9_.-]/gi, "_");
+      const safeNs = normalizePackNamespace(rawNs, range.packFormat);
       if (!mergedNamespaces[safeNs]) {
         mergedNamespaces[safeNs] = {};
       }
@@ -388,16 +727,12 @@ export function buildMergedResourcePackZip(input: BuildMergedResourcePackInput):
   const suffix = input.mods.length > 3 ? ` 等 ${input.mods.length} 个模组` : "";
   const description = `${label}（含 ${previewNames}${suffix} · MC ${input.mcVersion} 由 MCJPG Mod-L10n 构建）`;
 
-  const packObj: Record<string, unknown> = usesMinMaxFormat
-    ? {
-        min_format: [format, 0],
-        max_format: [Math.max(format, 99), 0],
-        description,
-      }
-    : {
-        pack_format: format,
-        description,
-      };
+  const packObj = buildPackMcmetaObject({
+    description,
+    packFormat: range.packFormat,
+    minFormat,
+    maxFormat,
+  });
 
   const packMcmetaJson = `${JSON.stringify({ pack: packObj }, null, 2)}\n`;
   const zipEntries: Zippable = {
@@ -418,9 +753,11 @@ export function buildMergedResourcePackZip(input: BuildMergedResourcePackInput):
     zipBytes,
     mcmeta: {
       packMcmetaJson,
-      usesMinMaxFormat,
-      packFormat: format,
-      recommendedLangFormat,
+      usesMinMaxFormat: maxFormat >= 65,
+      packFormat: range.packFormat,
+      minFormat,
+      maxFormat,
+      recommendedLangFormat: range.recommendedLangFormat,
     },
     includedFiles: Object.keys(zipEntries),
     mergedEntryCount,

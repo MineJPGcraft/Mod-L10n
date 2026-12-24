@@ -11,14 +11,68 @@ export function parseLangFile(content: string, format: LangFormat): Record<strin
   return parseLegacyLang(cleaned);
 }
 
+function stripJsonComments(input: string): string {
+  let out = "";
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i]!;
+    const next = input[i + 1];
+
+    if (inString) {
+      out += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+
+    // Single-line comment // ...
+    if (ch === "/" && next === "/") {
+      i += 1;
+      while (i + 1 < input.length && input[i + 1] !== "\n" && input[i + 1] !== "\r") {
+        i += 1;
+      }
+      continue;
+    }
+
+    // Block comment /* ... */
+    if (ch === "/" && next === "*") {
+      i += 1;
+      while (i + 1 < input.length && !(input[i] === "*" && input[i + 1] === "/")) {
+        i += 1;
+      }
+      if (i + 1 < input.length) {
+        i += 1;
+      }
+      continue;
+    }
+
+    out += ch;
+  }
+
+  return out;
+}
+
 function parseJsonLang(content: string): Record<string, string> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(content);
   } catch {
-    // Attempt forgiving recovery for trailing commas commonly found in hand-edited mod lang JSON
-    const withoutTrailingCommas = content.replace(/,\s*([}\]])/g, "$1");
-    parsed = JSON.parse(withoutTrailingCommas);
+    // Forgiving recovery for JSONC comments (//, /* */) and trailing commas in hand-edited mod lang files
+    const recovered = stripJsonComments(content).replace(/,\s*([}\]])/g, "$1");
+    parsed = JSON.parse(recovered);
   }
 
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -53,7 +107,12 @@ function parseLegacyLang(content: string): Record<string, string> {
       continue;
     }
     const key = rawLine.slice(0, eqIndex).trim();
-    const value = rawLine.slice(eqIndex + 1);
+    const rawValue = rawLine.slice(eqIndex + 1);
+    const value = rawValue.includes("\\u")
+      ? rawValue.replace(/(?<!\\)\\u([0-9a-fA-F]{4})/g, (_, hex: string) =>
+          String.fromCharCode(parseInt(hex, 16)),
+        )
+      : rawValue;
     if (key) {
       result[key] = value;
     }

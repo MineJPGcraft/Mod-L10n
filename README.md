@@ -136,7 +136,7 @@ Mod-L10n/
 | --- | --- | --- | --- |
 | `IMAGE_OWNER` | 否 | `minejpgcraft` | GHCR 镜像命名空间（小写 GitHub 组织/用户名） |
 | `IMAGE_TAG` | 否 | `latest` | 部署镜像标签（如 `latest`、`1.0.0`、`sha-xxxxxxx`） |
-| `WEB_PORT` | 否 | `3000` | 宿主机暴露给 Web 服务的端口 |
+| `PORT` | 否 | `3000` | Web 服务监听与宿主机映射端口 |
 | `APP_URL` / `NEXT_PUBLIC_APP_URL` | **是** | `http://localhost:3000` | 站点对外完整 URL（影响 OAuth 回调地址） |
 | `DATABASE_URL` | **是** | — | PostgreSQL 连接串 |
 | `DATABASE_POOL_MAX` | 否 | `20` | 单进程数据库连接池最大连接数 |

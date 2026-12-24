@@ -35,6 +35,7 @@ import {
   type ModLoader,
   type TaskStatus,
 } from "@mod-l10n/shared";
+import { formatDateTimeCN } from "@/lib/datetime";
 import { Pagination } from "./pagination";
 
 type AdminTab = "artifacts" | "tasks" | "glossary" | "users";
@@ -882,7 +883,10 @@ export function AdminConsole() {
                       </span>
                       <span style={{ color: "var(--text-muted)" }}>
                         {item.entryCount} 条 · {item.downloadCount} 下载 ·{" "}
-                        {item.packCached ? "ZIP已缓存" : "按需重打"}
+                        {item.packCached ? "ZIP已缓存" : "按需重打"} ·{" "}
+                        <time dateTime={item.createdAt}>
+                          {formatDateTimeCN(item.createdAt, { includeYear: true })}
+                        </time>
                       </span>
                     </div>
 
@@ -1116,7 +1120,10 @@ export function AdminConsole() {
                         </span>
                         <span style={{ color: "var(--text-muted)" }}>
                           模式：{t.mode} · 进度 {t.progressDone}/{t.progressTotal} ·{" "}
-                          {t.tokenUsed.toLocaleString()} Tokens
+                          {t.tokenUsed.toLocaleString()} Tokens ·{" "}
+                          <time dateTime={t.createdAt}>
+                            {formatDateTimeCN(t.createdAt, { includeYear: true })}
+                          </time>
                         </span>
                       </div>
                       <p className="truncate font-bold">
@@ -1497,7 +1504,10 @@ export function AdminConsole() {
                           </span>
                         )}
                         <span style={{ color: "var(--text-muted)" }}>
-                          提交任务：{u.taskCount} 次 · 关联成品：{u.artifactCount ?? 0} 个
+                          提交任务：{u.taskCount} 次 · 关联成品：{u.artifactCount ?? 0} 个 · 注册于{" "}
+                          <time dateTime={u.createdAt}>
+                            {formatDateTimeCN(u.createdAt, { includeYear: true })}
+                          </time>
                         </span>
                       </div>
                       <p className="truncate font-bold">
@@ -1803,7 +1813,10 @@ export function AdminConsole() {
                               {TASK_STATUS_LABELS[t.status] ?? t.status}
                             </span>
                             <span style={{ color: "var(--text-muted)" }}>
-                              {t.progressDone}/{t.progressTotal} · {t.tokenUsed.toLocaleString()} Tokens
+                              {t.progressDone}/{t.progressTotal} · {t.tokenUsed.toLocaleString()} Tokens ·{" "}
+                              <time dateTime={t.createdAt}>
+                                {formatDateTimeCN(t.createdAt)}
+                              </time>
                             </span>
                           </div>
                           <p className="truncate text-sm font-semibold">

@@ -1,5 +1,11 @@
-import { TERMINAL_TASK_STATUSES } from "@mod-l10n/shared";
-import { getTaskSnapshot } from "@/lib/data";
+import { NextResponse } from "next/server";
+import {
+  ACTIVE_TASK_STATUSES,
+  ERROR_CODES,
+  TERMINAL_TASK_STATUSES,
+} from "@mod-l10n/shared";
+import { getCurrentUserWithRole } from "@/lib/admin";
+import { getTaskOwnershipInfo, getTaskSnapshot } from "@/lib/data";
 
 export const dynamic = "force-dynamic";
 
@@ -8,6 +14,34 @@ export async function GET(
   context: { params: Promise<{ id: string }> },
 ) {
   const { id: taskId } = await context.params;
+  const [ownership, currentUser] = await Promise.all([
+    getTaskOwnershipInfo(taskId).catch(() => null),
+    getCurrentUserWithRole().catch(() => null),
+  ]);
+
+  if (!ownership) {
+    return NextResponse.json({ message: "任务不存在" }, { status: 404 });
+  }
+
+  const isOwner = Boolean(currentUser && ownership.userId && currentUser.id === ownership.userId);
+  const isAdmin = Boolean(currentUser && currentUser.role === "admin" && !currentUser.banned);
+  const isActive = ACTIVE_TASK_STATUSES.includes(ownership.status);
+
+  if (ownership.userId && !currentUser) {
+    return NextResponse.json(
+      { errorCode: ERROR_CODES.UNAUTHORIZED, message: "请先登录后查看此任务" },
+      { status: 401, headers: { "Cache-Control": "private, no-store", Vary: "Cookie" } },
+    );
+  }
+
+  if (ownership.userId && !isOwner && !isAdmin && !isActive) {
+    return NextResponse.json(
+      { errorCode: ERROR_CODES.FORBIDDEN, message: "无权查看他人的历史翻译任务" },
+      { status: 403, headers: { "Cache-Control": "private, no-store", Vary: "Cookie" } },
+    );
+  }
+
+  const stripPrivateNotes = Boolean(ownership.userId && !isOwner && !isAdmin);
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream({
@@ -44,7 +78,10 @@ export async function GET(
             break;
           }
 
-          const serialized = JSON.stringify(snapshot);
+          const safeSnapshot = stripPrivateNotes
+            ? { ...snapshot, userNotes: null }
+            : snapshot;
+          const serialized = JSON.stringify(safeSnapshot);
           if (serialized !== lastSerialized) {
             lastSerialized = serialized;
             ticksSinceHeartbeat = 0;
@@ -81,7 +118,10 @@ export async function GET(
   return new Response(stream, {
     headers: {
       "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
+      "Cache-Control": "private, no-cache, no-store, no-transform",
+      "CDN-Cache-Control": "no-store",
+      "Cloudflare-CDN-Cache-Control": "no-store",
+      Vary: "Cookie",
       Connection: "keep-alive",
       "X-Accel-Buffering": "no",
     },

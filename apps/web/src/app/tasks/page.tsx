@@ -7,20 +7,23 @@ import {
   CheckCircle2,
   Clock,
   ListChecks,
+  Lock,
   Upload,
 } from "lucide-react";
 import { getDb, modVersions, translationTasks } from "@mod-l10n/db";
 import {
   ACTIVE_TASK_STATUSES,
-  getEnv,
   LOADER_LABELS,
   TASK_STATUS_LABELS,
   type ModLoader,
   type TaskStatus,
 } from "@mod-l10n/shared";
 import { Pagination } from "@/components/pagination";
+import { SignInButton } from "@/components/sign-in-button";
 import { TaskRowActions } from "@/components/task-row-actions";
 import { getCurrentUserWithRole } from "@/lib/admin";
+import { isCasdoorConfigured } from "@/lib/auth";
+import { formatDateTimeCN } from "@/lib/datetime";
 
 export const metadata: Metadata = {
   title: "我的任务",
@@ -57,10 +60,45 @@ export default async function TasksPage({
   const rawPage = Number(typeof sp.page === "string" ? sp.page : "1");
   const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
 
-  const env = getEnv();
   const currentUser = await getCurrentUserWithRole();
   const userId = currentUser?.id;
-  const isAdmin = Boolean(currentUser && currentUser.role === "admin" && !currentUser.banned);
+  const casdoorEnabled = isCasdoorConfigured();
+
+  // Strictly isolate guest visitors: never expose any logged-in user's tasks when unauthenticated
+  if (!userId) {
+    return (
+      <div className="space-y-6">
+        <div className="space-y-1">
+          <h1 className="page-title">我的任务</h1>
+          <p className="text-sm" style={{ color: "var(--text-muted)" }}>
+            查看并管理你提交的模组汉化任务
+          </p>
+        </div>
+
+        <section className="surface-card mx-auto flex max-w-lg flex-col items-center justify-center rounded-2xl px-6 py-14 text-center">
+          <span
+            className="mb-4 inline-flex h-12 w-12 items-center justify-center rounded-2xl"
+            style={{
+              backgroundColor: "color-mix(in oklab, var(--brand) 12%, transparent)",
+              color: "var(--brand)",
+            }}
+          >
+            <Lock className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <h2 className="text-lg font-bold">请先登录查看你的任务</h2>
+          <p className="mt-1.5 max-w-sm text-sm" style={{ color: "var(--text-muted)" }}>
+            登录后可查看个人提交的翻译进度、历史记录，并支持取消、删除或合并打包。
+          </p>
+          <div className="mt-6 flex flex-wrap justify-center gap-2.5">
+            {casdoorEnabled && <SignInButton callbackURL="/tasks" />}
+            <Link href="/" className="btn-secondary text-sm">
+              浏览资源广场
+            </Link>
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   let rows: Array<{
     task: typeof translationTasks.$inferSelect;
@@ -71,11 +109,7 @@ export default async function TasksPage({
 
   try {
     const db = getDb();
-    const conditions = [];
-
-    if (userId) {
-      conditions.push(eq(translationTasks.userId, userId));
-    }
+    const conditions = [eq(translationTasks.userId, userId)];
 
     if (statusFilter === "active") {
       conditions.push(inArray(translationTasks.status, [...ACTIVE_TASK_STATUSES]));
@@ -87,7 +121,7 @@ export default async function TasksPage({
       conditions.push(eq(translationTasks.status, "failed"));
     }
 
-    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+    const whereClause = and(...conditions);
 
     const [countRow] = await db
       .select({ count: sql<number>`count(*)::int` })
@@ -117,9 +151,7 @@ export default async function TasksPage({
         <div className="space-y-1">
           <h1 className="page-title">我的任务</h1>
           <p className="text-sm" style={{ color: "var(--text-muted)" }}>
-            {userId
-              ? "管理你的模组汉化任务，可随时取消、删除或勾选多个成品合并打包"
-              : "最近提交的汉化任务，可勾选多个成品合并打包"}
+            管理你提交的模组汉化任务，可随时取消、删除或勾选多个成品合并打包
           </p>
         </div>
         <Link href="/upload" className="btn-primary w-full text-sm sm:w-auto">
@@ -213,14 +245,7 @@ export default async function TasksPage({
                 ? `${version.displayName} v${version.modVersion}`
                 : task.fileName;
 
-              const canManage =
-                Boolean(userId && task.userId && userId === task.userId) ||
-                isAdmin ||
-                (!task.userId && env.ALLOW_ANONYMOUS_UPLOAD);
-
-              const ownsGeneratedArtifact = Boolean(
-                canManage && status === "completed" && task.artifactId,
-              );
+              const ownsGeneratedArtifact = Boolean(status === "completed" && task.artifactId);
 
               const mergeItem =
                 task.artifactId && version
@@ -257,14 +282,10 @@ export default async function TasksPage({
                       </span>
                       <time
                         dateTime={task.createdAt.toISOString()}
+                        title={`${formatDateTimeCN(task.createdAt, { includeYear: true, includeSeconds: true })} (UTC+8)`}
                         style={{ color: "var(--text-muted)" }}
                       >
-                        {task.createdAt.toLocaleString("zh-CN", {
-                          month: "2-digit",
-                          day: "2-digit",
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
+                        {formatDateTimeCN(task.createdAt)}
                       </time>
                     </div>
 
@@ -283,7 +304,7 @@ export default async function TasksPage({
                     taskId={task.id}
                     title={title}
                     isActive={isActive}
-                    canManage={canManage}
+                    canManage
                     ownsGeneratedArtifact={ownsGeneratedArtifact}
                     mergeItem={mergeItem}
                   />

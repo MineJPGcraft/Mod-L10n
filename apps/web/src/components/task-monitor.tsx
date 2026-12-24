@@ -26,6 +26,7 @@ import {
   type TaskSnapshot,
   type TaskStatus,
 } from "@mod-l10n/shared";
+import { formatDateTimeCN } from "@/lib/datetime";
 
 const PIPELINE_STEPS: Array<{ key: string; label: string; statuses: TaskStatus[] }> = [
   { key: "upload", label: "上传", statuses: ["awaiting_upload"] },
@@ -236,11 +237,13 @@ export function TaskMonitor({
                 : task.fileName}
             </h1>
 
-            {task.modInfo && (
-              <p className="text-sm" style={{ color: "var(--text-muted)" }}>
-                {LOADER_LABELS[task.modInfo.loader]} · MC {task.modInfo.mcVersion}
-              </p>
-            )}
+            <p className="text-xs sm:text-sm" style={{ color: "var(--text-muted)" }}>
+              {task.modInfo && `${LOADER_LABELS[task.modInfo.loader]} · MC ${task.modInfo.mcVersion} · `}
+              创建于{" "}
+              <time dateTime={task.createdAt}>
+                {formatDateTimeCN(task.createdAt, { includeYear: true })}
+              </time>
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

@@ -26,6 +26,7 @@ LABEL org.opencontainers.image.description="Mod-L10n Web & Public Translation Pl
 
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
+ENV TZ=Asia/Shanghai
 ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
 

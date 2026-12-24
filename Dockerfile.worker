@@ -24,6 +24,7 @@ LABEL org.opencontainers.image.source="https://github.com/MineJPGcraft/Mod-L10n"
 LABEL org.opencontainers.image.description="Mod-L10n Background AI Translation Worker"
 
 ENV NODE_ENV=production
+ENV TZ=Asia/Shanghai
 
 RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 worker
 

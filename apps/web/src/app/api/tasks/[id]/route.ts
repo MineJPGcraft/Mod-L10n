@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import { and, eq, ne } from "drizzle-orm";
 import { getDb, translationArtifacts, translationTasks } from "@mod-l10n/db";
-import { ERROR_CODES, getEnv } from "@mod-l10n/shared";
+import { ACTIVE_TASK_STATUSES, ERROR_CODES, getEnv } from "@mod-l10n/shared";
 import { getR2Storage } from "@mod-l10n/storage";
 import { getCurrentUserWithRole } from "@/lib/admin";
-import { getTaskSnapshot } from "@/lib/data";
+import { getTaskOwnershipInfo, getTaskSnapshot } from "@/lib/data";
 
 export async function GET(
   _request: Request,
@@ -12,11 +12,44 @@ export async function GET(
 ) {
   const { id } = await context.params;
   try {
-    const snapshot = await getTaskSnapshot(id);
-    if (!snapshot) {
+    const [snapshot, ownership, currentUser] = await Promise.all([
+      getTaskSnapshot(id),
+      getTaskOwnershipInfo(id),
+      getCurrentUserWithRole(),
+    ]);
+    if (!snapshot || !ownership) {
       return NextResponse.json({ message: "任务不存在" }, { status: 404 });
     }
-    return NextResponse.json(snapshot);
+
+    const isOwner = Boolean(currentUser && ownership.userId && currentUser.id === ownership.userId);
+    const isAdmin = Boolean(currentUser && currentUser.role === "admin" && !currentUser.banned);
+    const isActive = ACTIVE_TASK_STATUSES.includes(ownership.status);
+
+    // Guests can never inspect a task belonging to a logged-in user
+    if (ownership.userId && !currentUser) {
+      return NextResponse.json(
+        { errorCode: ERROR_CODES.UNAUTHORIZED, message: "请先登录后查看此任务" },
+        { status: 401, headers: { "Cache-Control": "private, no-store", Vary: "Cookie" } },
+      );
+    }
+
+    // Other logged-in users can only view non-owned tasks while active (joined_existing), never with private notes
+    if (ownership.userId && !isOwner && !isAdmin) {
+      if (!isActive) {
+        return NextResponse.json(
+          { errorCode: ERROR_CODES.FORBIDDEN, message: "无权查看他人的历史翻译任务" },
+          { status: 403, headers: { "Cache-Control": "private, no-store", Vary: "Cookie" } },
+        );
+      }
+      return NextResponse.json(
+        { ...snapshot, userNotes: null },
+        { headers: { "Cache-Control": "private, no-store", Vary: "Cookie" } },
+      );
+    }
+
+    return NextResponse.json(snapshot, {
+      headers: { "Cache-Control": "private, no-store", Vary: "Cookie" },
+    });
   } catch (err) {
     return NextResponse.json(
       { message: err instanceof Error ? err.message : "查询任务失败" },
